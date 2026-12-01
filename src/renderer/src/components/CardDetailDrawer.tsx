@@ -14,12 +14,14 @@ import {
   Footprints,
   History,
   ImagePlus,
+  Layers,
   Link2,
   Loader2,
   Plus,
   ScanText,
   Send,
   Settings2,
+  Sparkles,
   Trash2,
   X
 } from 'lucide-react'
@@ -27,9 +29,11 @@ import type {
   Attachment,
   CardDetail,
   CardStatus,
+  Epic,
   SourceConfig,
   Subtask
 } from '@shared/types'
+import type { SettingsTabKey } from './SettingsModal'
 import {
   formatShortTime,
   getDueDateInfo,
@@ -45,19 +49,25 @@ import {
 interface CardDetailDrawerProps {
   cardId: string | null
   sources: SourceConfig[]
+  epics: Epic[]
   onClose: () => void
   onCardUpdated: () => Promise<void>
   onSourcesChanged: () => Promise<void>
   onCardDeleted: (cardId: string) => Promise<void>
+  onOpenSettings: (tab?: SettingsTabKey) => void
+  onOpenEpic: (epicId: string) => void
 }
 
 export function CardDetailDrawer({
   cardId,
   sources,
+  epics,
   onClose,
   onCardUpdated,
   onSourcesChanged,
-  onCardDeleted
+  onCardDeleted,
+  onOpenSettings,
+  onOpenEpic
 }: CardDetailDrawerProps) {
   const [detail, setDetail] = useState<CardDetail | null>(null)
   const [title, setTitle] = useState('')
@@ -78,6 +88,14 @@ export function CardDetailDrawer({
   const [linkUrl, setLinkUrl] = useState('')
 
   const [pasteNotice, setPasteNotice] = useState<string | null>(null)
+  const [aiErrorBanner, setAiErrorBanner] = useState<{
+    message: string
+    needConfig: boolean
+  } | null>(null)
+  const [aiSubtaskLoading, setAiSubtaskLoading] = useState(false)
+  const [aiImageLoadingId, setAiImageLoadingId] = useState<string | null>(null)
+  const [aiLogLoading, setAiLogLoading] = useState(false)
+  const [suggestedNextStep, setSuggestedNextStep] = useState<string | null>(null)
   const [ocrLoadingId, setOcrLoadingId] = useState<string | null>(null)
   const [previewImage, setPreviewImage] = useState<Attachment | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -94,6 +112,8 @@ export function CardDetailDrawer({
       setAddingLink(false)
       setAddingSource(false)
       setManagingSources(false)
+      setAiErrorBanner(null)
+      setSuggestedNextStep(null)
     }
   }, [])
 
@@ -351,6 +371,7 @@ export function CardDetailDrawer({
     if (!newLogContent.trim()) return
     await window.scrumNova.createCardLog(card.id, newLogContent.trim())
     setNewLogContent('')
+    setSuggestedNextStep(null)
     await loadDetail(card.id)
     await onCardUpdated()
   }
@@ -359,6 +380,87 @@ export function CardDetailDrawer({
     await window.scrumNova.deleteCardLog(logId)
     await loadDetail(card.id)
     await onCardUpdated()
+  }
+
+  const reportAiError = (err: unknown, fallback: string) => {
+    const message = err instanceof Error ? err.message : fallback
+    const needConfig = /尚未配置|API Key/i.test(message)
+    setAiErrorBanner({ message, needConfig })
+  }
+
+  const flushDirtyCardText = async () => {
+    const patch: Parameters<typeof window.scrumNova.updateCard>[0] = { id: card.id }
+    let dirty = false
+    if (title.trim() && title.trim() !== card.title) {
+      patch.title = title.trim()
+      dirty = true
+    }
+    if (nextStep !== card.nextStep) {
+      patch.nextStep = nextStep
+      dirty = true
+    }
+    if (description !== card.description) {
+      patch.description = description
+      dirty = true
+    }
+    if (dirty) {
+      await window.scrumNova.updateCard(patch)
+    }
+  }
+
+  const handleAiBreakdownSubtasks = async () => {
+    if (aiSubtaskLoading) return
+    setAiSubtaskLoading(true)
+    setAiErrorBanner(null)
+    try {
+      await flushDirtyCardText()
+      const beforeCount = subtasks.length
+      const allSubs = await window.scrumNova.aiBreakdownSubtasks(card.id)
+      const addedCount = Math.max(0, allSubs.length - beforeCount)
+      await loadDetail(card.id)
+      await onCardUpdated()
+      flashNotice(`已追加 ${addedCount} 条开发步骤 ✓`)
+    } catch (err) {
+      reportAiError(err, 'AI 拆解子任务失败')
+    } finally {
+      setAiSubtaskLoading(false)
+    }
+  }
+
+  const handleAiSummarizeImage = async (attId: string) => {
+    if (aiImageLoadingId || ocrLoadingId) return
+    setAiImageLoadingId(attId)
+    setAiErrorBanner(null)
+    try {
+      await window.scrumNova.aiSummarizeAttachment(attId)
+      await loadDetail(card.id)
+      flashNotice('AI 截图要点提炼完成 ✓')
+    } catch (err) {
+      reportAiError(err, 'AI 读图提炼失败')
+    } finally {
+      setAiImageLoadingId(null)
+    }
+  }
+
+  const handleAiCondenseLog = async () => {
+    if (aiLogLoading || !newLogContent.trim()) return
+    setAiLogLoading(true)
+    setAiErrorBanner(null)
+    try {
+      await flushDirtyCardText()
+      const res = await window.scrumNova.aiSummarizeChangelog(card.id, newLogContent)
+      setNewLogContent(res.logSummary)
+      if (res.suggestedNextStep && res.suggestedNextStep !== nextStep.trim()) {
+        setSuggestedNextStep(res.suggestedNextStep)
+      } else {
+        setSuggestedNextStep(null)
+      }
+      flashNotice('已浓缩为变更结论，确认无误后点击「记录」即可 ✓')
+    } catch (err) {
+      reportAiError(err, 'AI 提炼变更失败')
+    } finally {
+      setAiLogLoading(false)
+    }
   }
 
   return (
@@ -467,6 +569,30 @@ export function CardDetailDrawer({
 
         {/* 主体滚动区 */}
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
+          {aiErrorBanner && (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800">
+              <span className="font-medium">{aiErrorBanner.message}</span>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {aiErrorBanner.needConfig && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenSettings('ai')}
+                    className="rounded-md bg-rose-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-rose-700"
+                  >
+                    去配置 AI Key →
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setAiErrorBanner(null)}
+                  className="rounded p-0.5 text-rose-400 hover:text-rose-700"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* 卡片标题 */}
           <div>
             <input
@@ -502,8 +628,40 @@ export function CardDetailDrawer({
             />
           </section>
 
-          {/* 基础属性栏：自定义来源 + P0~P5 优先级 + 耗时 + 截止日 */}
+          {/* 基础属性栏：所属大需求 + 自定义来源 + P0~P5 优先级 + 耗时 + 截止日 */}
           <section className="grid grid-cols-2 gap-3.5 rounded-xl border border-slate-200 bg-slate-50/80 p-3.5">
+            {/* 所属大需求 / 项目（整行） */}
+            <div className="col-span-2">
+              <div className="mb-1.5 flex items-center justify-between">
+                <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-500">
+                  <Layers className="h-3 w-3 text-violet-600" />
+                  所属大需求 / 项目
+                </label>
+                {card.epicId && epics.some((e) => e.id === card.epicId) && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenEpic(card.epicId!)}
+                    className="text-[11px] font-semibold text-violet-600 hover:underline"
+                  >
+                    查看大需求总览 →
+                  </button>
+                )}
+              </div>
+              <select
+                value={card.epicId ?? ''}
+                onChange={(e) => void patchCard({ id: card.id, epicId: e.target.value || null })}
+                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 outline-none focus:border-violet-500"
+              >
+                <option value="">无所属大需求（独立散单）</option>
+                {epics.map((ep) => (
+                  <option key={ep.id} value={ep.id}>
+                    {ep.title} ({ep.doneCards}/{ep.totalCards}
+                    {ep.status === 'done' ? ' · 已完结' : ''})
+                  </option>
+                ))}
+              </select>
+            </div>
+
             {/* 需求来源（整行，支持新增自定义与管理） */}
             <div className="col-span-2">
               <div className="mb-1.5 flex items-center justify-between">
@@ -755,9 +913,25 @@ export function CardDetailDrawer({
                 <CheckSquare className="h-4 w-4 text-blue-600" />
                 子任务拆解 ({doneSubtasks}/{subtasks.length})
               </span>
-              {subtasks.length > 0 && (
-                <span className="text-xs font-semibold text-slate-500">{subtaskPercent}%</span>
-              )}
+              <div className="flex items-center gap-2">
+                {subtasks.length > 0 && (
+                  <span className="text-xs font-semibold text-slate-500">{subtaskPercent}%</span>
+                )}
+                <button
+                  type="button"
+                  disabled={aiSubtaskLoading}
+                  onClick={() => void handleAiBreakdownSubtasks()}
+                  title="结合卡片标题、需求详情、截图与个人工作背景，自动拆解并追加开发子步骤"
+                  className="inline-flex items-center gap-1 rounded-md border border-violet-200 bg-violet-50 px-2 py-0.5 text-[11px] font-bold text-violet-700 transition hover:bg-violet-100 disabled:opacity-50"
+                >
+                  {aiSubtaskLoading ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-3 w-3" />
+                  )}
+                  {aiSubtaskLoading ? '拆解中...' : 'AI 拆解'}
+                </button>
+              </div>
             </div>
 
             {subtasks.length > 0 && (
@@ -931,6 +1105,8 @@ export function CardDetailDrawer({
               <div className="mt-3 space-y-2.5">
                 {imageAttachments.map((img) => {
                   const isRecognizing = ocrLoadingId === img.id
+                  const isAiSummarizing = aiImageLoadingId === img.id
+                  const busyImg = isRecognizing || isAiSummarizing
                   return (
                     <div
                       key={img.id}
@@ -941,9 +1117,9 @@ export function CardDetailDrawer({
                         <div className="flex shrink-0 items-center gap-1">
                           <button
                             type="button"
-                            disabled={isRecognizing}
+                            disabled={busyImg}
                             onClick={() => void handleExtractOcr(img.id)}
-                            className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 font-semibold text-blue-700 transition hover:bg-blue-100 disabled:opacity-60"
+                            className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 font-semibold text-blue-700 transition hover:bg-blue-100 disabled:opacity-55"
                           >
                             {isRecognizing ? (
                               <Loader2 className="h-3 w-3 animate-spin" />
@@ -955,6 +1131,21 @@ export function CardDetailDrawer({
                               : img.ocrText
                                 ? '重新提取'
                                 : '提取文字'}
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={busyImg}
+                            onClick={() => void handleAiSummarizeImage(img.id)}
+                            title="解读配置表、标注图或流程图，整理成结构化要点"
+                            className="inline-flex items-center gap-1 rounded-md border border-violet-200 bg-violet-50 px-2 py-0.5 font-semibold text-violet-700 transition hover:bg-violet-100 disabled:opacity-55"
+                          >
+                            {isAiSummarizing ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <Sparkles className="h-3 w-3" />
+                            )}
+                            {isAiSummarizing ? '提炼中...' : 'AI 提炼要点'}
                           </button>
 
                           <button
@@ -985,7 +1176,7 @@ export function CardDetailDrawer({
                         <div className="mt-2 rounded-lg border border-blue-200/80 bg-white p-2">
                           <div className="mb-1.5 flex items-center justify-between">
                             <span className="text-[11px] font-semibold text-blue-700">
-                              识别文字（可直接修改）
+                              识别文字 / AI 要点（可直接修改）
                             </span>
                             <div className="flex items-center gap-1.5">
                               <button
@@ -1037,20 +1228,76 @@ export function CardDetailDrawer({
               <span className="text-[11px] text-slate-400">自动记录时间戳，防遗忘防扯皮</span>
             </div>
 
-            <form onSubmit={(e) => void handleAddLog(e)} className="mb-3 flex gap-1.5">
-              <input
-                value={newLogContent}
-                onChange={(e) => setNewLogContent(e.target.value)}
-                placeholder="例如：策划改口，每日重置时间从 0 点改为 5 点..."
-                className="min-w-0 flex-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs outline-none focus:border-blue-500"
-              />
-              <button
-                type="submit"
-                className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-700"
-              >
-                <Send className="h-3 w-3" />
-                记录
-              </button>
+            <form onSubmit={(e) => void handleAddLog(e)} className="mb-3 space-y-2">
+              <div className="flex items-start gap-1.5">
+                <textarea
+                  rows={2}
+                  value={newLogContent}
+                  onChange={(e) => setNewLogContent(e.target.value)}
+                  onKeyDown={(e) => {
+                    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                      e.preventDefault()
+                      void handleAddLog(e)
+                    }
+                  }}
+                  placeholder="随手记一句变更，或直接粘贴多条策划群聊记录点右侧「AI 提炼」浓缩成结论..."
+                  className="min-w-0 flex-1 resize-none rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs leading-relaxed outline-none focus:border-blue-500"
+                />
+                <div className="flex shrink-0 flex-col gap-1">
+                  <button
+                    type="button"
+                    disabled={aiLogLoading || !newLogContent.trim()}
+                    onClick={() => void handleAiCondenseLog()}
+                    title="将冗长零散的聊天记录浓缩成一句清晰的防扯皮变更记录"
+                    className="inline-flex items-center justify-center gap-1 rounded-lg border border-violet-200 bg-violet-50 px-2.5 py-1 text-[11px] font-bold text-violet-700 hover:bg-violet-100 disabled:opacity-45"
+                  >
+                    {aiLogLoading ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-3 w-3" />
+                    )}
+                    {aiLogLoading ? '提炼中' : 'AI 提炼'}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={!newLogContent.trim()}
+                    className="inline-flex items-center justify-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-700 disabled:opacity-45"
+                  >
+                    <Send className="h-3 w-3" />
+                    记录
+                  </button>
+                </div>
+              </div>
+
+              {suggestedNextStep && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/80 px-2.5 py-1.5 text-[11px] text-amber-900">
+                  <span className="min-w-0 flex-1 truncate">
+                    建议同步更新置顶「下一步」为：<strong>{suggestedNextStep}</strong>
+                  </span>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const val = suggestedNextStep
+                        setSuggestedNextStep(null)
+                        setNextStep(val)
+                        await patchCard({ id: card.id, nextStep: val })
+                        flashNotice('已同步更新置顶「下一步」 ✓')
+                      }}
+                      className="rounded bg-amber-600 px-2 py-0.5 font-bold text-white hover:bg-amber-700"
+                    >
+                      同步更新
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSuggestedNextStep(null)}
+                      className="rounded px-1.5 py-0.5 text-amber-700 hover:bg-amber-100"
+                    >
+                      忽略
+                    </button>
+                  </div>
+                </div>
+              )}
             </form>
 
             {logs.length > 0 ? (

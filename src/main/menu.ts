@@ -41,6 +41,11 @@ export function setupApplicationMenu(cb: AppMenuCallbacks): void {
         click: () => cb.onNavigateMainWindow({ type: 'open-new-card' })
       },
       {
+        label: '✨ AI 整理需求入池',
+        accelerator: 'CommandOrControl+Shift+I',
+        click: () => cb.onNavigateMainWindow({ type: 'open-ai-organize' })
+      },
+      {
         label: '快速秒记悬浮窗',
         click: () => cb.onOpenQuickCapture()
       },

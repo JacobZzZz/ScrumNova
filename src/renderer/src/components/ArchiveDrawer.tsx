@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ArchiveRestore, Search, Trash2, X } from 'lucide-react'
+import { ArchiveRestore, Layers, Search, Trash2, X } from 'lucide-react'
 import type { Card, SourceConfig } from '@shared/types'
 import {
   formatShortTime,
@@ -147,6 +147,18 @@ export function ArchiveDrawer({
                   <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${prioMeta.badgeClass}`}>
                     {prioMeta.label}
                   </span>
+                  {card.epicTitle && (
+                    <span
+                      className="inline-flex max-w-36 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                      style={{
+                        backgroundColor: hexToSoftBg(card.epicColor || '#7c3aed', 0.13),
+                        color: card.epicColor || '#7c3aed'
+                      }}
+                    >
+                      <Layers className="h-2.5 w-2.5 shrink-0" />
+                      <span className="truncate">{card.epicTitle}</span>
+                    </span>
+                  )}
                   <span className="ml-auto text-[11px] text-slate-400">
                     归档于 {formatShortTime(card.updatedAt)}
                   </span>

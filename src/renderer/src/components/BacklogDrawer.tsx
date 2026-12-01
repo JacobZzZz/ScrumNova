@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useDroppable } from '@dnd-kit/core'
 import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable'
-import { Inbox, Plus, X } from 'lucide-react'
+import { Inbox, Plus, Sparkles, X } from 'lucide-react'
 import type { Card, CardSource, CreateCardInput, SourceConfig } from '@shared/types'
 import { SortableCardItem } from './CardItem'
 
@@ -15,6 +15,7 @@ interface BacklogDrawerProps {
   onCardClick: (card: Card) => void
   onQuickCreateInbox: (input: CreateCardInput) => Promise<void>
   onMoveToTodo: (card: Card) => Promise<void>
+  onOpenAiOrganize: () => void
 }
 
 export function BacklogDrawer({
@@ -26,7 +27,8 @@ export function BacklogDrawer({
   defaultSource,
   onCardClick,
   onQuickCreateInbox,
-  onMoveToTodo
+  onMoveToTodo,
+  onOpenAiOrganize
 }: BacklogDrawerProps) {
   const { setNodeRef, isOver } = useDroppable({
     id: 'column-inbox'
@@ -113,13 +115,24 @@ export function BacklogDrawer({
               )
             })}
           </div>
-          <button
-            type="submit"
-            className="inline-flex shrink-0 items-center gap-1 rounded-md bg-blue-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-blue-700"
-          >
-            <Plus className="h-3 w-3" />
-            入池
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={onOpenAiOrganize}
+              title="粘贴大段聊天记录或截图，AI 批量拆解入池"
+              className="inline-flex items-center gap-0.5 rounded-md border border-violet-200 bg-violet-50 px-2 py-1 text-[11px] font-semibold text-violet-700 hover:bg-violet-100"
+            >
+              <Sparkles className="h-3 w-3" />
+              AI
+            </button>
+            <button
+              type="submit"
+              className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-blue-700"
+            >
+              <Plus className="h-3 w-3" />
+              入池
+            </button>
+          </div>
         </div>
       </form>
 

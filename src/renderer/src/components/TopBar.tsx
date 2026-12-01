@@ -1,39 +1,86 @@
-import { useEffect, useState } from 'react'
-import { Archive, Flame, Gauge, Keyboard, Plus, Search, Settings2 } from 'lucide-react'
-import type { Board, Card, SourceConfig, UpdateBoardInput } from '@shared/types'
-import { BOARD_PRESET_COLORS, type SourceFilter } from '../constants'
+import { useEffect, useRef, useState } from 'react'
+import {
+  AlertTriangle,
+  Archive,
+  Cloud,
+  CloudDownload,
+  CloudUpload,
+  Flame,
+  Gauge,
+  Loader2,
+  Plus,
+  RefreshCw,
+  Search,
+  Settings2,
+  SlidersHorizontal,
+  Sparkles
+} from 'lucide-react'
+import type {
+  Board,
+  Card,
+  Epic,
+  RemoteSyncManifest,
+  SourceConfig,
+  SyncStatusInfo,
+  UpdateBoardInput
+} from '@shared/types'
+import { BOARD_PRESET_COLORS, type EpicFilter, type SourceFilter } from '../constants'
+import type { SettingsTabKey } from './SettingsModal'
 
 interface TopBarProps {
   board: Board | undefined
   cards: Card[]
+  allBoardCards: Card[]
+  epics: Epic[]
+  epicFilter: EpicFilter
+  onChangeEpicFilter: (filter: EpicFilter) => void
   sources: SourceConfig[]
   archivedCount: number
   sourceFilter: SourceFilter
+  syncStatus: SyncStatusInfo | null
+  onRefreshSyncStatus: () => Promise<void>
+  onSyncDataChanged: () => Promise<void>
   onChangeFilter: (filter: SourceFilter) => void
   onUpdateBoard: (input: UpdateBoardInput) => Promise<void>
   onOpenSearch: () => void
   onOpenArchive: () => void
-  onOpenSettings: () => void
+  onOpenSettings: (tab?: SettingsTabKey) => void
+  onOpenAiOrganize: () => void
   onOpenQuickNewCard: () => void
 }
 
 export function TopBar({
   board,
   cards,
+  allBoardCards,
+  epics,
+  epicFilter,
+  onChangeEpicFilter,
   sources,
   archivedCount,
   sourceFilter,
+  syncStatus,
+  onRefreshSyncStatus,
+  onSyncDataChanged,
   onChangeFilter,
   onUpdateBoard,
   onOpenSearch,
   onOpenArchive,
   onOpenSettings,
+  onOpenAiOrganize,
   onOpenQuickNewCard
 }: TopBarProps) {
   const [editingBoard, setEditingBoard] = useState(false)
   const [editName, setEditName] = useState('')
   const [editLimit, setEditLimit] = useState('30')
   const [editColor, setEditColor] = useState(BOARD_PRESET_COLORS[0])
+
+  const [syncPopoverOpen, setSyncPopoverOpen] = useState(false)
+  const [syncBusy, setSyncBusy] = useState<'push' | 'pull' | 'check' | null>(null)
+  const [syncNotice, setSyncNotice] = useState<{ ok: boolean; text: string } | null>(null)
+  const [conflictManifest, setConflictManifest] = useState<RemoteSyncManifest | null>(null)
+  const [confirmPull, setConfirmPull] = useState(false)
+  const syncWrapRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     if (board) {
@@ -44,10 +91,23 @@ export function TopBar({
     setEditingBoard(false)
   }, [board?.id])
 
+  useEffect(() => {
+    if (!syncPopoverOpen) return
+    const onPointerDown = (e: MouseEvent) => {
+      if (syncWrapRef.current && !syncWrapRef.current.contains(e.target as Node)) {
+        setSyncPopoverOpen(false)
+        setConfirmPull(false)
+      }
+    }
+    window.addEventListener('mousedown', onPointerDown)
+    return () => window.removeEventListener('mousedown', onPointerDown)
+  }, [syncPopoverOpen])
+
   const boardCards = cards.filter((c) => c.status !== 'inbox')
-  const activeWorkloadCards = boardCards.filter((c) => c.status !== 'done')
+  const totalBoardNonInbox = allBoardCards.filter((c) => c.status !== 'inbox')
+  const activeWorkloadCards = totalBoardNonInbox.filter((c) => c.status !== 'done')
   const scheduledHours = activeWorkloadCards.reduce((sum, c) => sum + (c.estimateHours ?? 0), 0)
-  const doneHours = boardCards
+  const doneHours = totalBoardNonInbox
     .filter((c) => c.status === 'done')
     .reduce((sum, c) => sum + (c.estimateHours ?? 0), 0)
 
@@ -72,6 +132,66 @@ export function TopBar({
     })
     setEditingBoard(false)
   }
+
+  const handleClickSyncButton = () => {
+    if (!syncStatus || syncStatus.mode === 'off' || !syncStatus.configured) {
+      onOpenSettings('sync')
+      return
+    }
+    setSyncNotice(null)
+    setConfirmPull(false)
+    setSyncPopoverOpen((v) => !v)
+  }
+
+  const handleCheckRemoteNow = async () => {
+    setSyncBusy('check')
+    setSyncNotice(null)
+    try {
+      await onRefreshSyncStatus()
+    } finally {
+      setSyncBusy(null)
+    }
+  }
+
+  const handlePushNow = async (force = false) => {
+    setSyncBusy('push')
+    setSyncNotice(null)
+    setConfirmPull(false)
+    try {
+      const res = await window.scrumNova.pushCloudSync(force)
+      if (res.status === 'conflict') {
+        setConflictManifest(res.manifest ?? null)
+        setSyncNotice({ ok: false, text: res.message })
+      } else if (res.status === 'ok') {
+        setConflictManifest(null)
+        setSyncNotice({ ok: true, text: res.message })
+        await onSyncDataChanged()
+      } else {
+        setSyncNotice({ ok: false, text: res.message })
+      }
+    } finally {
+      setSyncBusy(null)
+    }
+  }
+
+  const handlePullNow = async () => {
+    setSyncBusy('pull')
+    setSyncNotice(null)
+    setConfirmPull(false)
+    setConflictManifest(null)
+    try {
+      const res = await window.scrumNova.pullCloudSync()
+      setSyncNotice({ ok: res.status === 'ok', text: res.message })
+      if (res.status === 'ok') {
+        await onSyncDataChanged()
+      }
+    } finally {
+      setSyncBusy(null)
+    }
+  }
+
+  const isSyncConfigured = Boolean(syncStatus && syncStatus.mode !== 'off' && syncStatus.configured)
+  const hasRemoteUpdate = Boolean(isSyncConfigured && syncStatus?.hasRemoteUpdate)
 
   return (
     <header className="relative flex h-13 shrink-0 items-center justify-between gap-2.5 border-b border-slate-200 bg-white px-4">
@@ -107,6 +227,27 @@ export function TopBar({
             ⌘K
           </kbd>
         </button>
+
+        {epics.length > 0 && (
+          <select
+            value={epicFilter}
+            onChange={(e) => onChangeEpicFilter(e.target.value as EpicFilter)}
+            title="按大需求项目筛选面板"
+            className={`max-w-36 rounded-lg border px-2 py-1 text-xs font-semibold outline-none transition ${
+              epicFilter !== 'all'
+                ? 'border-violet-300 bg-violet-50 text-violet-800'
+                : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-300'
+            }`}
+          >
+            <option value="all">全部项目视图</option>
+            <option value="none">仅独立散单</option>
+            {epics.map((ep) => (
+              <option key={ep.id} value={ep.id}>
+                📦 {ep.title} ({ep.doneCards}/{ep.totalCards})
+              </option>
+            ))}
+          </select>
+        )}
 
         {editingBoard && board && (
           <form
@@ -213,7 +354,7 @@ export function TopBar({
         </button>
       </div>
 
-      {/* 右侧：当前负载条 + 归档箱 + 快捷键设置 + 新建卡片 */}
+      {/* 右侧：当前负载条 + 云存档 + 归档箱 + 设置 + 新建卡片 */}
       <div className="flex shrink-0 items-center gap-2">
         <div
           onClick={() => setEditingBoard(true)}
@@ -238,6 +379,205 @@ export function TopBar({
           </div>
         </div>
 
+        {/* 跨机云存档按钮与快捷浮层 */}
+        <div ref={syncWrapRef} className="relative">
+          <button
+            type="button"
+            onClick={handleClickSyncButton}
+            title={
+              !isSyncConfigured
+                ? '点击配置跨机云存档（网盘目录 / WebDAV）'
+                : hasRemoteUpdate
+                  ? '检测到另一台电脑上传的新存档，点击拉取'
+                  : '打开云存档快捷面板（一键上传 / 拉取）'
+            }
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+              hasRemoteUpdate
+                ? 'border-blue-400 bg-blue-50 font-bold text-blue-700 ring-2 ring-blue-500/15 hover:bg-blue-100/80'
+                : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+            }`}
+          >
+            <Cloud className={`h-3.5 w-3.5 ${hasRemoteUpdate ? 'text-blue-600' : ''}`} />
+            <span>{hasRemoteUpdate ? '云端有更新' : '云存档'}</span>
+            {isSyncConfigured && (
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  hasRemoteUpdate
+                    ? 'animate-pulse bg-blue-600'
+                    : syncStatus?.hasLocalUnsyncedChanges
+                      ? 'bg-amber-500'
+                      : 'bg-emerald-500'
+                }`}
+              />
+            )}
+          </button>
+
+          {syncPopoverOpen && syncStatus && (
+            <div className="absolute top-10 right-0 z-40 w-82 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xl">
+              <div className="mb-2.5 flex items-center justify-between">
+                <span className="text-xs font-extrabold text-slate-900">
+                  跨机云存档 · {syncStatus.mode === 'webdav' ? 'WebDAV 直连' : '网盘文件夹'}
+                </span>
+                <button
+                  type="button"
+                  disabled={syncBusy !== null}
+                  onClick={() => void handleCheckRemoteNow()}
+                  title="重新检测云端存档状态"
+                  className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${syncBusy === 'check' ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
+
+              <div className="space-y-1.5 rounded-xl bg-slate-50 p-2.5 text-[11px] text-slate-600">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-400">本机状态</span>
+                  <span className="font-medium text-slate-800">
+                    {syncStatus.lastSyncAt
+                      ? `${new Date(syncStatus.lastSyncAt).toLocaleString('zh-CN', {
+                          month: '2-digit',
+                          day: '2-digit',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                          hour12: false
+                        })}${syncStatus.hasLocalUnsyncedChanges ? '（有新改动待上传）' : '（已同步）'}`
+                      : '尚未同步'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-400">云端最新</span>
+                  {syncStatus.remoteManifest ? (
+                    <span
+                      className={`font-medium ${
+                        hasRemoteUpdate ? 'font-bold text-blue-700' : 'text-slate-800'
+                      }`}
+                    >
+                      {syncStatus.remoteManifest.deviceName} ·{' '}
+                      {new Date(syncStatus.remoteManifest.updatedAt).toLocaleString('zh-CN', {
+                        month: '2-digit',
+                        day: '2-digit',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        hour12: false
+                      })}{' '}
+                      ({syncStatus.remoteManifest.cardCount}卡)
+                    </span>
+                  ) : (
+                    <span className="text-slate-400">暂无云端记录</span>
+                  )}
+                </div>
+              </div>
+
+              {syncStatus.error && (
+                <p className="mt-2 text-[11px] font-medium text-rose-600">{syncStatus.error}</p>
+              )}
+
+              {conflictManifest ? (
+                <div className="mt-2.5 space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-2.5 text-[11px] text-amber-900">
+                  <div className="flex items-start gap-1.5 font-semibold">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                    <span>
+                      云端已有来自「{conflictManifest.deviceName}」的新存档，为防误覆盖请选择：
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      disabled={syncBusy !== null}
+                      onClick={() => void handlePullNow()}
+                      className="rounded-lg bg-blue-600 py-1.5 font-bold text-white hover:bg-blue-700"
+                    >
+                      先拉取云端
+                    </button>
+                    <button
+                      type="button"
+                      disabled={syncBusy !== null}
+                      onClick={() => void handlePushNow(true)}
+                      className="rounded-lg border border-amber-400 bg-white py-1.5 font-bold text-amber-900 hover:bg-amber-100"
+                    >
+                      用本机覆盖云端
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="mt-2.5 grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={syncBusy !== null}
+                    onClick={() => void handlePushNow(false)}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-2.5 py-2 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-50"
+                  >
+                    {syncBusy === 'push' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <CloudUpload className="h-3.5 w-3.5" />
+                    )}
+                    上传存档
+                  </button>
+
+                  {confirmPull ? (
+                    <button
+                      type="button"
+                      disabled={syncBusy !== null}
+                      onClick={() => void handlePullNow()}
+                      className="inline-flex items-center justify-center rounded-xl bg-amber-600 px-2 py-2 text-[11px] font-bold text-white hover:bg-amber-700 disabled:opacity-50"
+                    >
+                      确认拉取?(已自动留备份)
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={syncBusy !== null || !syncStatus.remoteManifest}
+                      onClick={() => {
+                        if (syncStatus.hasLocalUnsyncedChanges && syncStatus.lastSyncAt) {
+                          setConfirmPull(true)
+                        } else {
+                          void handlePullNow()
+                        }
+                      }}
+                      className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-bold transition disabled:opacity-45 ${
+                        hasRemoteUpdate
+                          ? 'border-blue-500 bg-blue-50 text-blue-700 hover:bg-blue-100'
+                          : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {syncBusy === 'pull' ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <CloudDownload className="h-3.5 w-3.5" />
+                      )}
+                      拉取云端
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {syncNotice && (
+                <p
+                  className={`mt-2 text-[11px] font-semibold ${
+                    syncNotice.ok ? 'text-emerald-600' : 'text-rose-600'
+                  }`}
+                >
+                  {syncNotice.text}
+                </p>
+              )}
+
+              <div className="mt-2.5 border-t border-slate-100 pt-2 text-right">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSyncPopoverOpen(false)
+                    onOpenSettings('sync')
+                  }}
+                  className="text-[11px] font-semibold text-slate-500 hover:text-blue-600"
+                >
+                  云存档设置与本地回退快照 →
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
         <button
           type="button"
           onClick={onOpenArchive}
@@ -255,11 +595,22 @@ export function TopBar({
 
         <button
           type="button"
-          onClick={onOpenSettings}
-          title="全局秒记快捷键与菜单栏助理设置"
-          className="rounded-lg border border-slate-200 bg-slate-50 p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+          onClick={() => onOpenSettings('ai')}
+          title="私人助理与系统设置：AI / 云存档 / 快捷键 (Cmd+,)"
+          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900"
         >
-          <Keyboard className="h-4 w-4" />
+          <SlidersHorizontal className="h-3.5 w-3.5" />
+          <span>设置</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenAiOrganize}
+          title="粘贴飞书/微信长文本或截图，AI 自动拆解成结构化卡片 (Cmd+Shift+I)"
+          className="inline-flex items-center gap-1 rounded-lg border border-violet-200 bg-violet-50 px-2.5 py-1.5 text-xs font-bold text-violet-700 transition hover:bg-violet-100"
+        >
+          <Sparkles className="h-3.5 w-3.5 text-violet-600" />
+          <span>AI 整理</span>
         </button>
 
         <button

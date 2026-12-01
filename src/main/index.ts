@@ -13,18 +13,22 @@ import { basename, join } from 'path'
 import { pathToFileURL } from 'url'
 import {
   archiveDoneCards,
+  batchCreateCardsWithDetails,
   closeDatabase,
   countArchivedCards,
   createBoard,
   createCard,
   createCardLog,
+  createEpic,
   createLinkAttachment,
   createSource,
   createSubtask,
+  createSubtasksBatch,
   deleteAttachment,
   deleteBoard,
   deleteCard,
   deleteCardLog,
+  deleteEpic,
   deleteSource,
   deleteSubtask,
   getAttachmentsDir,
@@ -36,6 +40,8 @@ import {
   listArchivedCards,
   listBoards,
   listCards,
+  listEpicCards,
+  listEpics,
   listSources,
   reorderCards,
   reorderSubtasks,
@@ -45,24 +51,50 @@ import {
   updateAttachmentOcrText,
   updateBoard,
   updateCard,
+  updateEpic,
   updateSettings,
   updateSource,
   updateSubtask
 } from './db'
 import { recognizeImageText } from './ocr'
+import { getResolvedLocalConfig } from './config'
+import {
+  aiBreakdownCardSubtasks,
+  aiOrganizeRequirements,
+  aiSummarizeAttachmentImage,
+  aiSummarizeCardChangelog,
+  testAiConnection
+} from './ai'
+import {
+  checkSyncStatus,
+  exportLocalBackupZipToFile,
+  importLocalBackupZipFromFile,
+  listLocalSnapshots,
+  pullCloudSync,
+  pushCloudSync,
+  restoreLocalSnapshot,
+  testSyncConnection
+} from './sync'
 import { setupApplicationMenu } from './menu'
 import { destroyTray, initTray, refreshTray } from './tray'
 import type {
+  AiOrganizeInput,
+  BatchCreateCardsInput,
   CardOrderPatch,
   CreateBoardInput,
   CreateCardInput,
+  CreateEpicInput,
   CreateLinkAttachmentInput,
   CreateSourceInput,
   NavigateCommandPayload,
+  QuickCaptureToAiPayload,
   SaveImageAttachmentInput,
+  TestAiConnectionInput,
+  TestSyncConnectionInput,
   UpdateAppSettingsInput,
   UpdateBoardInput,
   UpdateCardInput,
+  UpdateEpicInput,
   UpdateSourceInput,
   UpdateSubtaskInput
 } from '@shared/types'
@@ -254,6 +286,140 @@ function registerIpcHandlers(): void {
     return updated
   })
 
+  ipcMain.handle('ai:test-connection', (_event, input: TestAiConnectionInput) =>
+    testAiConnection(input)
+  )
+  ipcMain.handle('ai:organize', (_event, input: AiOrganizeInput) =>
+    aiOrganizeRequirements(input)
+  )
+  ipcMain.handle('ai:breakdown-subtasks', async (_event, cardId: string) => {
+    const titles = await aiBreakdownCardSubtasks(cardId)
+    const created = createSubtasksBatch(cardId, titles)
+    broadcastDataChanged()
+    return created
+  })
+  ipcMain.handle('ai:summarize-attachment', async (_event, attachmentId: string) => {
+    const updated = await aiSummarizeAttachmentImage(attachmentId)
+    broadcastDataChanged()
+    return updated
+  })
+  ipcMain.handle('ai:summarize-changelog', (_event, cardId: string, rawText: string) =>
+    aiSummarizeCardChangelog(cardId, rawText)
+  )
+  ipcMain.handle('cards:batch-create', (_event, input: BatchCreateCardsInput) => {
+    const created = batchCreateCardsWithDetails(input)
+    broadcastDataChanged()
+    return created
+  })
+  ipcMain.handle('window:quick-to-ai', (_event, payload: QuickCaptureToAiPayload) => {
+    if (quickWindow && !quickWindow.isDestroyed()) {
+      quickWindow.hide()
+    }
+    navigateMainWindow({
+      type: 'open-ai-organize',
+      boardId: payload.boardId,
+      initialText: payload.rawText,
+      initialImages: payload.imageDataUrls
+    })
+  })
+  ipcMain.handle('sync:pick-folder', async (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    const options: Electron.OpenDialogOptions = {
+      title: '选择网盘同步文件夹（如 iCloud / OneDrive / 坚果云目录）',
+      properties: ['openDirectory', 'createDirectory']
+    }
+    const result = win
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options)
+    if (result.canceled || result.filePaths.length === 0) {
+      return null
+    }
+    return result.filePaths[0]
+  })
+  ipcMain.handle('sync:test-connection', (_event, input: TestSyncConnectionInput) =>
+    testSyncConnection(input)
+  )
+  ipcMain.handle('sync:status', () => checkSyncStatus())
+  ipcMain.handle('sync:push', async (_event, force?: boolean) => {
+    const res = await pushCloudSync(Boolean(force))
+    if (res.status === 'ok') {
+      broadcastDataChanged()
+    }
+    return res
+  })
+  ipcMain.handle('sync:pull', async () => {
+    const res = await pullCloudSync()
+    if (res.status === 'ok') {
+      broadcastDataChanged()
+    }
+    return res
+  })
+  ipcMain.handle('sync:export-zip', async (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    const now = new Date()
+    const pad = (n: number) => String(n).padStart(2, '0')
+    const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(
+      now.getHours()
+    )}${pad(now.getMinutes())}`
+    const options: Electron.SaveDialogOptions = {
+      title: '导出 ScrumNova 完整离线备份包 (.zip)',
+      defaultPath: `ScrumNova-Backup-${stamp}.zip`,
+      filters: [{ name: 'ZIP 备份包', extensions: ['zip'] }]
+    }
+    const result = win
+      ? await dialog.showSaveDialog(win, options)
+      : await dialog.showSaveDialog(options)
+    if (result.canceled || !result.filePath) {
+      return { canceled: true }
+    }
+    exportLocalBackupZipToFile(result.filePath)
+    return {
+      canceled: false,
+      filePath: result.filePath,
+      message: `完整备份包已导出 ✓`
+    }
+  })
+  ipcMain.handle('sync:import-zip', async (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    const options: Electron.OpenDialogOptions = {
+      title: '选择要恢复的 ScrumNova 备份压缩包 (.zip)',
+      properties: ['openFile'],
+      filters: [{ name: 'ZIP 备份包', extensions: ['zip'] }]
+    }
+    const result = win
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options)
+    if (result.canceled || result.filePaths.length === 0) {
+      return { canceled: true }
+    }
+    try {
+      const stats = importLocalBackupZipFromFile(result.filePaths[0])
+      broadcastDataChanged()
+      return {
+        canceled: false,
+        ok: true,
+        message: `恢复完成 ✓（共恢复 ${stats.boardCount} 个空间、${stats.cardCount} 张卡片、${stats.restoredImages} 张截图；原本地状态已自动留存回退快照）`
+      }
+    } catch (err) {
+      return {
+        canceled: false,
+        ok: false,
+        message: err instanceof Error ? err.message : '导入备份包失败'
+      }
+    }
+  })
+  ipcMain.handle('sync:list-snapshots', () => listLocalSnapshots())
+  ipcMain.handle('sync:restore-snapshot', (_event, snapshotId: string) => {
+    const res = restoreLocalSnapshot(snapshotId)
+    if (res.status === 'ok') {
+      broadcastDataChanged()
+    }
+    return res
+  })
+  ipcMain.handle('shell:open-data-dir', async () => {
+    await shell.openPath(app.getPath('userData'))
+  })
+
   ipcMain.handle('boards:list', () => listBoards())
   ipcMain.handle('boards:create', (_event, input: CreateBoardInput) => {
     const res = createBoard(input)
@@ -283,6 +449,23 @@ function registerIpcHandlers(): void {
   })
   ipcMain.handle('sources:delete', (_event, id: string) => {
     deleteSource(id)
+    broadcastDataChanged()
+  })
+
+  ipcMain.handle('epics:list', (_event, boardId: string) => listEpics(boardId))
+  ipcMain.handle('epics:cards', (_event, epicId: string) => listEpicCards(epicId))
+  ipcMain.handle('epics:create', (_event, input: CreateEpicInput) => {
+    const res = createEpic(input)
+    broadcastDataChanged()
+    return res
+  })
+  ipcMain.handle('epics:update', (_event, input: UpdateEpicInput) => {
+    const res = updateEpic(input)
+    broadcastDataChanged()
+    return res
+  })
+  ipcMain.handle('epics:delete', (_event, id: string) => {
+    deleteEpic(id)
     broadcastDataChanged()
   })
 
@@ -453,6 +636,23 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
     app.quit()
   }
+})
+
+let quitSyncHandled = false
+
+app.on('before-quit', (event) => {
+  if (quitSyncHandled) return
+  const cfg = getResolvedLocalConfig()
+  if (!cfg.syncAutoOnQuit || cfg.syncMode === 'off') {
+    quitSyncHandled = true
+    return
+  }
+
+  event.preventDefault()
+  quitSyncHandled = true
+  void pushCloudSync(false, 5000).finally(() => {
+    app.quit()
+  })
 })
 
 app.on('will-quit', () => {

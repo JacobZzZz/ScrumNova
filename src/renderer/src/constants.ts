@@ -143,7 +143,19 @@ export function resolveSourceConfig(
 
 export const QUICK_ESTIMATE_HOURS = [0.5, 1, 2, 4, 8, 16]
 
+export const EPIC_PRESET_COLORS = [
+  '#7c3aed',
+  '#2563eb',
+  '#059669',
+  '#ea580c',
+  '#e11d48',
+  '#0891b2',
+  '#ca8a04',
+  '#4f46e5'
+]
+
 export type SourceFilter = 'all' | 'urgent' | CardSource
+export type EpicFilter = 'all' | 'none' | string
 
 export type DueDateState = 'overdue' | 'today' | 'tomorrow' | 'upcoming' | 'done'
 

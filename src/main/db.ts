@@ -1,5 +1,5 @@
 import { app } from 'electron'
-import { copyFileSync, mkdirSync, rmSync, writeFileSync } from 'fs'
+import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'fs'
 import { basename, extname, join } from 'path'
 import { randomUUID } from 'crypto'
 import { DatabaseSync } from 'node:sqlite'
@@ -7,6 +7,7 @@ import type {
   AppSettings,
   Attachment,
   AttachmentType,
+  BatchCreateCardsInput,
   Board,
   Card,
   CardDetail,
@@ -17,9 +18,12 @@ import type {
   CardStatus,
   CreateBoardInput,
   CreateCardInput,
+  CreateEpicInput,
   CreateLinkAttachmentInput,
   CreateSourceInput,
   DbStatusInfo,
+  Epic,
+  EpicStatus,
   SaveImageAttachmentInput,
   SearchMatchField,
   SearchResultItem,
@@ -28,9 +32,11 @@ import type {
   UpdateAppSettingsInput,
   UpdateBoardInput,
   UpdateCardInput,
+  UpdateEpicInput,
   UpdateSourceInput,
   UpdateSubtaskInput
 } from '@shared/types'
+import { getPublicLocalConfig, updateLocalConfig } from './config'
 
 let db: DatabaseSync | null = null
 let currentDbPath = ''
@@ -54,9 +60,28 @@ interface SourceRow {
   created_at: string
 }
 
+interface EpicRow {
+  id: string
+  board_id: string
+  title: string
+  description: string
+  color: string
+  status: string
+  sort_order: number
+  total_cards: number
+  done_cards: number
+  total_hours: number
+  done_hours: number
+  created_at: string
+  updated_at: string
+}
+
 interface CardRow {
   id: string
   board_id: string
+  epic_id: string | null
+  epic_title: string | null
+  epic_color: string | null
   title: string
   status: string
   source: string
@@ -68,6 +93,7 @@ interface CardRow {
   description: string
   sort_order: number
   is_archived: number
+  completed_at: string | null
   subtask_total: number
   subtask_done: number
   attachment_count: number
@@ -106,12 +132,15 @@ interface AttachmentRow {
 const CARD_SELECT_BASE = `
   SELECT
     c.*,
+    ep.title AS epic_title,
+    ep.color AS epic_color,
     (SELECT COUNT(*) FROM subtasks s WHERE s.card_id = c.id) AS subtask_total,
     (SELECT COUNT(*) FROM subtasks s WHERE s.card_id = c.id AND s.is_done = 1) AS subtask_done,
     (SELECT COUNT(*) FROM attachments a WHERE a.card_id = c.id) AS attachment_count,
     (SELECT a.value FROM attachments a WHERE a.card_id = c.id AND a.type = 'image' ORDER BY a.created_at ASC LIMIT 1) AS cover_image,
     (SELECT COUNT(*) FROM card_logs l WHERE l.card_id = c.id) AS log_count
   FROM cards c
+  LEFT JOIN epics ep ON ep.id = c.epic_id
 `
 
 function nowIso(): string {
@@ -140,10 +169,31 @@ function mapSource(row: SourceRow): SourceConfig {
   }
 }
 
+function mapEpic(row: EpicRow): Epic {
+  return {
+    id: row.id,
+    boardId: row.board_id,
+    title: row.title,
+    description: row.description ?? '',
+    color: row.color,
+    status: (row.status as EpicStatus) || 'active',
+    sortOrder: row.sort_order,
+    totalCards: Number(row.total_cards ?? 0),
+    doneCards: Number(row.done_cards ?? 0),
+    totalHours: Number(row.total_hours ?? 0),
+    doneHours: Number(row.done_hours ?? 0),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  }
+}
+
 function mapCard(row: CardRow): Card {
   return {
     id: row.id,
     boardId: row.board_id,
+    epicId: row.epic_id ?? null,
+    epicTitle: row.epic_title ?? null,
+    epicColor: row.epic_color ?? null,
     title: row.title,
     status: row.status as CardStatus,
     source: row.source as CardSource,
@@ -155,6 +205,7 @@ function mapCard(row: CardRow): Card {
     description: row.description,
     sortOrder: row.sort_order,
     isArchived: Boolean(row.is_archived),
+    completedAt: row.completed_at ?? null,
     subtaskTotal: Number(row.subtask_total ?? 0),
     subtaskDone: Number(row.subtask_done ?? 0),
     attachmentCount: Number(row.attachment_count ?? 0),
@@ -245,9 +296,25 @@ export function initDatabase(): void {
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS epics (
+      id TEXT PRIMARY KEY,
+      board_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      color TEXT NOT NULL DEFAULT '#7c3aed',
+      status TEXT NOT NULL DEFAULT 'active',
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (board_id) REFERENCES boards(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_epics_board ON epics(board_id, status, sort_order);
+
     CREATE TABLE IF NOT EXISTS cards (
       id TEXT PRIMARY KEY,
       board_id TEXT NOT NULL,
+      epic_id TEXT,
       title TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'inbox',
       source TEXT NOT NULL DEFAULT 'planner',
@@ -259,9 +326,11 @@ export function initDatabase(): void {
       description TEXT NOT NULL DEFAULT '',
       sort_order INTEGER NOT NULL DEFAULT 0,
       is_archived INTEGER NOT NULL DEFAULT 0,
+      completed_at TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
-      FOREIGN KEY (board_id) REFERENCES boards(id) ON DELETE CASCADE
+      FOREIGN KEY (board_id) REFERENCES boards(id) ON DELETE CASCADE,
+      FOREIGN KEY (epic_id) REFERENCES epics(id) ON DELETE SET NULL
     );
 
     CREATE INDEX IF NOT EXISTS idx_cards_board_status ON cards(board_id, is_archived, status, sort_order);
@@ -305,6 +374,15 @@ export function initDatabase(): void {
   const attCols = db.prepare('PRAGMA table_info(attachments)').all() as Array<{ name: string }>
   if (!attCols.some((c) => c.name === 'ocr_text')) {
     db.exec("ALTER TABLE attachments ADD COLUMN ocr_text TEXT NOT NULL DEFAULT ''")
+  }
+
+  const cardCols = db.prepare('PRAGMA table_info(cards)').all() as Array<{ name: string }>
+  if (!cardCols.some((c) => c.name === 'completed_at')) {
+    db.exec('ALTER TABLE cards ADD COLUMN completed_at TEXT')
+    db.exec("UPDATE cards SET completed_at = updated_at WHERE status = 'done' AND completed_at IS NULL")
+  }
+  if (!cardCols.some((c) => c.name === 'epic_id')) {
+    db.exec('ALTER TABLE cards ADD COLUMN epic_id TEXT REFERENCES epics(id) ON DELETE SET NULL')
   }
 
   seedSourcesIfEmpty()
@@ -384,6 +462,76 @@ export function closeDatabase(): void {
   }
 }
 
+export function exportDatabaseSnapshot(destPath: string): void {
+  const conn = getDb()
+  rmSync(destPath, { force: true })
+  conn.prepare('VACUUM INTO ?').run(destPath)
+}
+
+export function validateDatabaseFile(filePath: string): { boardCount: number; cardCount: number } {
+  const tempDb = new DatabaseSync(filePath)
+  try {
+    const tables = tempDb
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .all() as Array<{ name: string }>
+    const tableSet = new Set(tables.map((t) => t.name))
+    if (!tableSet.has('boards') || !tableSet.has('cards')) {
+      throw new Error('该文件不是有效的 ScrumNova 数据库存档')
+    }
+    const boardCount = (
+      tempDb.prepare('SELECT COUNT(*) as count FROM boards').get() as { count: number }
+    ).count
+    const cardCount = (
+      tempDb.prepare('SELECT COUNT(*) as count FROM cards').get() as { count: number }
+    ).count
+    return { boardCount, cardCount }
+  } finally {
+    tempDb.close()
+  }
+}
+
+export function replaceDatabaseFromFile(sourceDbPath: string): void {
+  validateDatabaseFile(sourceDbPath)
+  closeDatabase()
+  rmSync(`${currentDbPath}-wal`, { force: true })
+  rmSync(`${currentDbPath}-shm`, { force: true })
+  copyFileSync(sourceDbPath, currentDbPath)
+  initDatabase()
+}
+
+export function getLatestLocalMutationAt(): string {
+  const conn = getDb()
+  const row = conn
+    .prepare(
+      `SELECT MAX(ts) AS latest FROM (
+        SELECT MAX(updated_at) AS ts FROM boards
+        UNION ALL SELECT MAX(updated_at) AS ts FROM epics
+        UNION ALL SELECT MAX(updated_at) AS ts FROM cards
+        UNION ALL SELECT MAX(created_at) AS ts FROM card_sources
+        UNION ALL SELECT MAX(created_at) AS ts FROM subtasks
+        UNION ALL SELECT MAX(created_at) AS ts FROM card_logs
+        UNION ALL SELECT MAX(created_at) AS ts FROM attachments
+      )`
+    )
+    .get() as { latest: string | null }
+  return row?.latest ?? ''
+}
+
+export function listReferencedImageFiles(): string[] {
+  const conn = getDb()
+  const rows = conn
+    .prepare("SELECT DISTINCT value FROM attachments WHERE type = 'image'")
+    .all() as Array<{ value: string }>
+  const result: string[] = []
+  for (const row of rows) {
+    const safeName = basename(row.value)
+    if (safeName && existsSync(join(attachmentsDir, safeName))) {
+      result.push(safeName)
+    }
+  }
+  return result
+}
+
 function getCardById(cardId: string): Card {
   const conn = getDb()
   const row = conn.prepare(`${CARD_SELECT_BASE} WHERE c.id = ?`).get(cardId) as unknown as CardRow | undefined
@@ -423,7 +571,8 @@ export function getSettings(): AppSettings {
 
   return {
     quickCaptureShortcut: map.get('quickCaptureShortcut') || 'CommandOrControl+Shift+N',
-    activeBoardId: validBoardId
+    activeBoardId: validBoardId,
+    ...getPublicLocalConfig()
   }
 }
 
@@ -442,6 +591,8 @@ export function updateSettings(input: UpdateAppSettingsInput): AppSettings {
   if (input.activeBoardId !== undefined) {
     upsert.run('activeBoardId', input.activeBoardId, now)
   }
+
+  updateLocalConfig(input)
 
   return getSettings()
 }
@@ -585,6 +736,133 @@ export function deleteSource(id: string): void {
   }
 }
 
+const EPIC_SELECT_BASE = `
+  SELECT
+    e.*,
+    (SELECT COUNT(*) FROM cards c WHERE c.epic_id = e.id) AS total_cards,
+    (SELECT COUNT(*) FROM cards c WHERE c.epic_id = e.id AND (c.status = 'done' OR c.is_archived = 1)) AS done_cards,
+    (SELECT COALESCE(SUM(c.estimate_hours), 0) FROM cards c WHERE c.epic_id = e.id) AS total_hours,
+    (SELECT COALESCE(SUM(CASE WHEN c.status = 'done' OR c.is_archived = 1 THEN c.estimate_hours ELSE 0 END), 0) FROM cards c WHERE c.epic_id = e.id) AS done_hours
+  FROM epics e
+`
+
+function getEpicById(epicId: string): Epic {
+  const conn = getDb()
+  const row = conn
+    .prepare(`${EPIC_SELECT_BASE} WHERE e.id = ?`)
+    .get(epicId) as unknown as EpicRow | undefined
+  if (!row) {
+    throw new Error(`Epic not found: ${epicId}`)
+  }
+  return mapEpic(row)
+}
+
+export function listEpics(boardId: string): Epic[] {
+  const conn = getDb()
+  const rows = conn
+    .prepare(
+      `${EPIC_SELECT_BASE}
+       WHERE e.board_id = ?
+       ORDER BY CASE WHEN e.status = 'active' THEN 0 ELSE 1 END ASC, e.sort_order ASC, e.created_at ASC`
+    )
+    .all(boardId) as unknown as EpicRow[]
+  return rows.map(mapEpic)
+}
+
+export function listEpicCards(epicId: string): Card[] {
+  const conn = getDb()
+  const rows = conn
+    .prepare(
+      `${CARD_SELECT_BASE}
+       WHERE c.epic_id = ?
+       ORDER BY
+         c.is_archived ASC,
+         CASE c.status
+           WHEN 'doing' THEN 0
+           WHEN 'blocked' THEN 1
+           WHEN 'todo' THEN 2
+           WHEN 'inbox' THEN 3
+           ELSE 4
+         END ASC,
+         c.sort_order ASC,
+         c.created_at DESC`
+    )
+    .all(epicId) as unknown as CardRow[]
+  return rows.map(mapCard)
+}
+
+export function createEpic(input: CreateEpicInput): Epic {
+  const conn = getDb()
+  const maxOrderRow = conn
+    .prepare('SELECT COALESCE(MAX(sort_order), -1) as maxOrder FROM epics WHERE board_id = ?')
+    .get(input.boardId) as { maxOrder: number }
+
+  const id = randomUUID()
+  const now = nowIso()
+  const color = input.color ?? '#7c3aed'
+  const sortOrder = maxOrderRow.maxOrder + 1
+
+  conn
+    .prepare(
+      `INSERT INTO epics (id, board_id, title, description, color, status, sort_order, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?)`
+    )
+    .run(
+      id,
+      input.boardId,
+      input.title.trim(),
+      input.description?.trim() ?? '',
+      color,
+      sortOrder,
+      now,
+      now
+    )
+
+  return getEpicById(id)
+}
+
+export function updateEpic(input: UpdateEpicInput): Epic {
+  const conn = getDb()
+  const existing = conn.prepare('SELECT * FROM epics WHERE id = ?').get(input.id) as unknown as
+    | EpicRow
+    | undefined
+  if (!existing) {
+    throw new Error(`Epic not found: ${input.id}`)
+  }
+
+  const now = nowIso()
+  conn
+    .prepare(
+      `UPDATE epics
+       SET title = ?, description = ?, color = ?, status = ?, sort_order = ?, updated_at = ?
+       WHERE id = ?`
+    )
+    .run(
+      input.title !== undefined ? input.title.trim() : existing.title,
+      input.description !== undefined ? input.description : existing.description,
+      input.color ?? existing.color,
+      input.status ?? existing.status,
+      input.sortOrder ?? existing.sort_order,
+      now,
+      input.id
+    )
+
+  return getEpicById(input.id)
+}
+
+export function deleteEpic(id: string): void {
+  const conn = getDb()
+  conn.exec('BEGIN IMMEDIATE')
+  try {
+    conn.prepare('UPDATE cards SET epic_id = NULL WHERE epic_id = ?').run(id)
+    conn.prepare('DELETE FROM epics WHERE id = ?').run(id)
+    conn.exec('COMMIT')
+  } catch (err) {
+    conn.exec('ROLLBACK')
+    throw err
+  }
+}
+
 export function listCards(boardId: string, includeArchived = false): Card[] {
   const conn = getDb()
   const sql = includeArchived
@@ -654,6 +932,8 @@ export function searchCards(query: string): SearchResultItem[] {
       .prepare(
         `SELECT
            c.*,
+           ep.title AS epic_title,
+           ep.color AS epic_color,
            b.name AS board_name,
            b.color AS board_color,
            (SELECT COUNT(*) FROM subtasks s WHERE s.card_id = c.id) AS subtask_total,
@@ -666,6 +946,7 @@ export function searchCards(query: string): SearchResultItem[] {
            NULL AS matched_attachment
          FROM cards c
          INNER JOIN boards b ON b.id = c.board_id
+         LEFT JOIN epics ep ON ep.id = c.epic_id
          ORDER BY c.is_archived ASC, c.updated_at DESC
          LIMIT 15`
       )
@@ -685,6 +966,8 @@ export function searchCards(query: string): SearchResultItem[] {
     .prepare(
       `SELECT
          c.*,
+         ep.title AS epic_title,
+         ep.color AS epic_color,
          b.name AS board_name,
          b.color AS board_color,
          (SELECT COUNT(*) FROM subtasks s WHERE s.card_id = c.id) AS subtask_total,
@@ -697,8 +980,10 @@ export function searchCards(query: string): SearchResultItem[] {
          (SELECT COALESCE(NULLIF(a.ocr_text, ''), a.name) FROM attachments a WHERE a.card_id = c.id AND (instr(lower(a.ocr_text), ?) > 0 OR instr(lower(a.name), ?) > 0 OR instr(lower(a.value), ?) > 0) LIMIT 1) AS matched_attachment
        FROM cards c
        INNER JOIN boards b ON b.id = c.board_id
+       LEFT JOIN epics ep ON ep.id = c.epic_id
        WHERE
          instr(lower(c.title), ?) > 0
+         OR instr(lower(COALESCE(ep.title, '')), ?) > 0
          OR instr(lower(c.next_step), ?) > 0
          OR instr(lower(c.description), ?) > 0
          OR EXISTS (SELECT 1 FROM subtasks s WHERE s.card_id = c.id AND instr(lower(s.title), ?) > 0)
@@ -707,7 +992,7 @@ export function searchCards(query: string): SearchResultItem[] {
        ORDER BY c.is_archived ASC, c.updated_at DESC
        LIMIT 40`
     )
-    .all(kw, kw, kw, kw, kw, kw, kw, kw, kw, kw, kw, kw, kw) as unknown as SearchCardRow[]
+    .all(kw, kw, kw, kw, kw, kw, kw, kw, kw, kw, kw, kw, kw, kw) as unknown as SearchCardRow[]
 
   return rows.map((row) => {
     const card = mapCard(row)
@@ -775,18 +1060,20 @@ export function createCard(input: CreateCardInput): Card {
   const now = nowIso()
   const id = randomUUID()
   const sortOrder = maxOrderRow.maxOrder + 1
+  const completedAt = status === 'done' ? now : null
 
   conn
     .prepare(
       `INSERT INTO cards (
-        id, board_id, title, status, source, priority, is_urgent_insert,
+        id, board_id, epic_id, title, status, source, priority, is_urgent_insert,
         estimate_hours, due_date, next_step, description, sort_order, is_archived,
-        created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
+        completed_at, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`
     )
     .run(
       id,
       input.boardId,
+      input.epicId ?? null,
       input.title.trim(),
       status,
       input.source ?? 'planner',
@@ -797,6 +1084,7 @@ export function createCard(input: CreateCardInput): Card {
       input.nextStep ?? '',
       input.description ?? '',
       sortOrder,
+      completedAt,
       now,
       now
     )
@@ -811,6 +1099,7 @@ export function updateCard(input: UpdateCardInput): Card {
     throw new Error(`Card not found: ${input.id}`)
   }
 
+  const nextStatus = input.status ?? existing.status
   let nextSortOrder = input.sortOrder ?? existing.sort_order
   if (input.status && input.status !== existing.status && input.sortOrder === undefined) {
     const maxOrderRow = conn
@@ -820,17 +1109,25 @@ export function updateCard(input: UpdateCardInput): Card {
   }
 
   const now = nowIso()
+  const nextCompletedAt =
+    nextStatus === 'done'
+      ? existing.status === 'done'
+        ? (existing.completed_at ?? now)
+        : now
+      : null
+
   conn
     .prepare(
       `UPDATE cards
-       SET title = ?, status = ?, source = ?, priority = ?, is_urgent_insert = ?,
+       SET epic_id = ?, title = ?, status = ?, source = ?, priority = ?, is_urgent_insert = ?,
            estimate_hours = ?, due_date = ?, next_step = ?, description = ?,
-           sort_order = ?, is_archived = ?, updated_at = ?
+           sort_order = ?, is_archived = ?, completed_at = ?, updated_at = ?
        WHERE id = ?`
     )
     .run(
+      input.epicId !== undefined ? input.epicId : existing.epic_id,
       input.title !== undefined ? input.title.trim() : existing.title,
-      input.status ?? existing.status,
+      nextStatus,
       input.source ?? existing.source,
       input.priority ?? existing.priority,
       input.isUrgentInsert !== undefined ? (input.isUrgentInsert ? 1 : 0) : existing.is_urgent_insert,
@@ -840,6 +1137,7 @@ export function updateCard(input: UpdateCardInput): Card {
       input.description !== undefined ? input.description : existing.description,
       nextSortOrder,
       input.isArchived !== undefined ? (input.isArchived ? 1 : 0) : existing.is_archived,
+      nextCompletedAt,
       now,
       input.id
     )
@@ -851,12 +1149,19 @@ export function reorderCards(patches: CardOrderPatch[]): void {
   if (patches.length === 0) return
   const conn = getDb()
   const now = nowIso()
-  const stmt = conn.prepare('UPDATE cards SET status = ?, sort_order = ?, updated_at = ? WHERE id = ?')
+  const stmt = conn.prepare(
+    `UPDATE cards
+     SET status = ?,
+         sort_order = ?,
+         completed_at = CASE WHEN ? = 'done' THEN COALESCE(completed_at, ?) ELSE NULL END,
+         updated_at = ?
+     WHERE id = ?`
+  )
 
   conn.exec('BEGIN IMMEDIATE')
   try {
     for (const patch of patches) {
-      stmt.run(patch.status, patch.sortOrder, now, patch.id)
+      stmt.run(patch.status, patch.sortOrder, patch.status, now, now, patch.id)
     }
     conn.exec('COMMIT')
   } catch (err) {
@@ -894,6 +1199,90 @@ export function createSubtask(cardId: string, title: string): Subtask {
 
   const row = conn.prepare('SELECT * FROM subtasks WHERE id = ?').get(id) as unknown as SubtaskRow
   return mapSubtask(row)
+}
+
+export function createSubtasksBatch(cardId: string, titles: string[]): Subtask[] {
+  const cleanTitles = titles.map((t) => t.trim()).filter(Boolean)
+  if (cleanTitles.length === 0) return []
+
+  const conn = getDb()
+  const maxOrderRow = conn
+    .prepare('SELECT COALESCE(MAX(sort_order), -1) as maxOrder FROM subtasks WHERE card_id = ?')
+    .get(cardId) as { maxOrder: number }
+
+  const now = nowIso()
+  let nextOrder = maxOrderRow.maxOrder + 1
+  const insertStmt = conn.prepare(
+    'INSERT INTO subtasks (id, card_id, title, is_done, sort_order, created_at) VALUES (?, ?, ?, 0, ?, ?)'
+  )
+
+  conn.exec('BEGIN IMMEDIATE')
+  try {
+    for (const t of cleanTitles) {
+      insertStmt.run(randomUUID(), cardId, t, nextOrder++, now)
+    }
+    conn.exec('COMMIT')
+  } catch (err) {
+    conn.exec('ROLLBACK')
+    throw err
+  }
+
+  const rows = conn
+    .prepare('SELECT * FROM subtasks WHERE card_id = ? ORDER BY sort_order ASC, created_at ASC')
+    .all(cardId) as unknown as SubtaskRow[]
+  return rows.map(mapSubtask)
+}
+
+export function batchCreateCardsWithDetails(input: BatchCreateCardsInput): Card[] {
+  if (input.items.length === 0) return []
+  const conn = getDb()
+  const createdIds: string[] = []
+
+  conn.exec('BEGIN IMMEDIATE')
+  try {
+    for (const item of input.items) {
+      const card = createCard({
+        boardId: item.boardId,
+        epicId: item.epicId ?? null,
+        title: item.title,
+        status: item.status,
+        source: item.source,
+        priority: item.priority,
+        isUrgentInsert: item.isUrgentInsert,
+        estimateHours: item.estimateHours,
+        nextStep: item.nextStep,
+        description: item.description
+      })
+      createdIds.push(card.id)
+
+      const now = nowIso()
+      const subStmt = conn.prepare(
+        'INSERT INTO subtasks (id, card_id, title, is_done, sort_order, created_at) VALUES (?, ?, ?, 0, ?, ?)'
+      )
+      item.subtasks
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .forEach((subTitle, idx) => {
+          subStmt.run(randomUUID(), card.id, subTitle, idx, now)
+        })
+
+      if (input.attachImageDataUrls && input.attachImageDataUrls.length > 0) {
+        for (let i = 0; i < input.attachImageDataUrls.length; i++) {
+          saveImageAttachment({
+            cardId: card.id,
+            dataUrl: input.attachImageDataUrls[i],
+            name: `AI整理原图 ${i + 1}`
+          })
+        }
+      }
+    }
+    conn.exec('COMMIT')
+  } catch (err) {
+    conn.exec('ROLLBACK')
+    throw err
+  }
+
+  return createdIds.map((id) => getCardById(id))
 }
 
 export function updateSubtask(input: UpdateSubtaskInput): Subtask {

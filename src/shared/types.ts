@@ -1,7 +1,11 @@
 export type CardStatus = 'inbox' | 'todo' | 'doing' | 'blocked' | 'done'
+export type EpicStatus = 'active' | 'done'
 export type CardSource = string
 export type CardPriority = 'P0' | 'P1' | 'P2' | 'P3' | 'P4' | 'P5'
 export type AttachmentType = 'image' | 'link'
+
+export type AiProviderType = 'deepseek' | 'gemini'
+export type SyncModeType = 'off' | 'folder' | 'webdav'
 
 export interface Board {
   id: string
@@ -21,9 +25,28 @@ export interface SourceConfig {
   createdAt: string
 }
 
+export interface Epic {
+  id: string
+  boardId: string
+  title: string
+  description: string
+  color: string
+  status: EpicStatus
+  sortOrder: number
+  totalCards: number
+  doneCards: number
+  totalHours: number
+  doneHours: number
+  createdAt: string
+  updatedAt: string
+}
+
 export interface Card {
   id: string
   boardId: string
+  epicId: string | null
+  epicTitle: string | null
+  epicColor: string | null
   title: string
   status: CardStatus
   source: CardSource
@@ -35,6 +58,7 @@ export interface Card {
   description: string
   sortOrder: number
   isArchived: boolean
+  completedAt: string | null
   subtaskTotal: number
   subtaskDone: number
   attachmentCount: number
@@ -97,17 +121,179 @@ export interface SearchResultItem {
 export interface AppSettings {
   quickCaptureShortcut: string
   activeBoardId: string
+
+  aiProvider: AiProviderType
+  geminiModel: string
+  geminiBaseUrl: string
+  hasGeminiApiKey: boolean
+  geminiApiKeyMask: string
+  deepseekModel: string
+  deepseekBaseUrl: string
+  hasDeepseekApiKey: boolean
+  deepseekApiKeyMask: string
+  aiRolePrompt: string
+
+  syncMode: SyncModeType
+  syncAutoOnQuit: boolean
+  syncFolderPath: string
+  webdavUrl: string
+  webdavUsername: string
+  hasWebdavPassword: boolean
+  webdavPasswordMask: string
+  lastSyncId: string
+  lastSyncAt: string
+  lastSyncDevice: string
 }
 
 export interface UpdateAppSettingsInput {
   quickCaptureShortcut?: string
   activeBoardId?: string
+
+  aiProvider?: AiProviderType
+  geminiModel?: string
+  geminiBaseUrl?: string
+  geminiApiKey?: string
+  deepseekModel?: string
+  deepseekBaseUrl?: string
+  deepseekApiKey?: string
+  aiRolePrompt?: string
+
+  syncMode?: SyncModeType
+  syncAutoOnQuit?: boolean
+  syncFolderPath?: string
+  webdavUrl?: string
+  webdavUsername?: string
+  webdavPassword?: string
+}
+
+export interface ConnectionTestResult {
+  ok: boolean
+  message: string
+}
+
+export interface TestAiConnectionInput {
+  provider: AiProviderType
+  model?: string
+  baseUrl?: string
+  apiKey?: string
+}
+
+export interface TestSyncConnectionInput {
+  mode: SyncModeType
+  folderPath?: string
+  webdavUrl?: string
+  webdavUsername?: string
+  webdavPassword?: string
+}
+
+export interface RemoteSyncManifest {
+  version: number
+  syncId: string
+  updatedAt: string
+  deviceName: string
+  boardCount: number
+  cardCount: number
+  attachments: string[]
+}
+
+export interface SyncStatusInfo {
+  mode: SyncModeType
+  configured: boolean
+  lastSyncId: string
+  lastSyncAt: string
+  lastSyncDevice: string
+  hasLocalUnsyncedChanges: boolean
+  remoteManifest: RemoteSyncManifest | null
+  hasRemoteUpdate: boolean
+  error?: string
+}
+
+export interface SyncActionResult {
+  status: 'ok' | 'conflict' | 'error'
+  message: string
+  manifest?: RemoteSyncManifest
+  uploadedAttachments?: number
+  downloadedAttachments?: number
+}
+
+export interface LocalBackupSnapshot {
+  id: string
+  reason: string
+  createdAt: string
+  boardCount: number
+  cardCount: number
+}
+
+export interface AiDraftCard {
+  title: string
+  source: CardSource
+  priority: CardPriority
+  isUrgentInsert: boolean
+  estimateHours: number | null
+  nextStep: string
+  description: string
+  subtasks: string[]
+}
+
+export interface AiOrganizeInput {
+  rawText: string
+  imageDataUrls?: string[]
+  epicContext?: {
+    title: string
+    description: string
+  }
+}
+
+export interface AiOrganizeResult {
+  provider: AiProviderType
+  model: string
+  usedLocalOcr: boolean
+  cards: AiDraftCard[]
+}
+
+export interface BatchCreateCardItemInput {
+  boardId: string
+  epicId?: string | null
+  title: string
+  status: CardStatus
+  source: CardSource
+  priority: CardPriority
+  isUrgentInsert: boolean
+  estimateHours: number | null
+  nextStep: string
+  description: string
+  subtasks: string[]
+}
+
+export interface BatchCreateCardsInput {
+  items: BatchCreateCardItemInput[]
+  attachImageDataUrls?: string[]
+}
+
+export interface AiChangelogSummaryResult {
+  logSummary: string
+  suggestedNextStep: string
+}
+
+export interface QuickCaptureToAiPayload {
+  boardId?: string
+  rawText: string
+  imageDataUrls: string[]
 }
 
 export interface NavigateCommandPayload {
-  type: 'open-card' | 'open-search' | 'open-new-card' | 'toggle-backlog' | 'open-archive' | 'open-settings'
+  type:
+    | 'open-card'
+    | 'open-search'
+    | 'open-new-card'
+    | 'open-ai-organize'
+    | 'toggle-backlog'
+    | 'open-archive'
+    | 'open-settings'
   boardId?: string
   cardId?: string
+  initialText?: string
+  initialImages?: string[]
 }
 
 export interface CreateBoardInput {
@@ -134,8 +320,25 @@ export interface UpdateSourceInput {
   color?: string
 }
 
+export interface CreateEpicInput {
+  boardId: string
+  title: string
+  description?: string
+  color?: string
+}
+
+export interface UpdateEpicInput {
+  id: string
+  title?: string
+  description?: string
+  color?: string
+  status?: EpicStatus
+  sortOrder?: number
+}
+
 export interface CreateCardInput {
   boardId: string
+  epicId?: string | null
   title: string
   status?: CardStatus
   source?: CardSource
@@ -149,6 +352,7 @@ export interface CreateCardInput {
 
 export interface UpdateCardInput {
   id: string
+  epicId?: string | null
   title?: string
   status?: CardStatus
   source?: CardSource
@@ -199,6 +403,25 @@ export interface ScrumNovaApi {
   getSettings: () => Promise<AppSettings>
   updateSettings: (input: UpdateAppSettingsInput) => Promise<AppSettings>
 
+  testAiConnection: (input: TestAiConnectionInput) => Promise<ConnectionTestResult>
+  aiOrganizeRequirements: (input: AiOrganizeInput) => Promise<AiOrganizeResult>
+  aiBreakdownSubtasks: (cardId: string) => Promise<Subtask[]>
+  aiSummarizeAttachment: (attachmentId: string) => Promise<Attachment>
+  aiSummarizeChangelog: (cardId: string, rawText: string) => Promise<AiChangelogSummaryResult>
+  batchCreateCards: (input: BatchCreateCardsInput) => Promise<Card[]>
+  openAiOrganizeFromQuickCapture: (payload: QuickCaptureToAiPayload) => Promise<void>
+
+  pickSyncFolder: () => Promise<string | null>
+  testSyncConnection: (input: TestSyncConnectionInput) => Promise<ConnectionTestResult>
+  checkSyncStatus: () => Promise<SyncStatusInfo>
+  pushCloudSync: (force?: boolean) => Promise<SyncActionResult>
+  pullCloudSync: () => Promise<SyncActionResult>
+  exportBackupZip: () => Promise<{ canceled: boolean; filePath?: string; message?: string }>
+  importBackupZip: () => Promise<{ canceled: boolean; ok?: boolean; message?: string }>
+  listLocalSnapshots: () => Promise<LocalBackupSnapshot[]>
+  restoreLocalSnapshot: (snapshotId: string) => Promise<SyncActionResult>
+  openDataDirectory: () => Promise<void>
+
   listBoards: () => Promise<Board[]>
   createBoard: (input: CreateBoardInput) => Promise<Board>
   updateBoard: (input: UpdateBoardInput) => Promise<Board>
@@ -208,6 +431,12 @@ export interface ScrumNovaApi {
   createSource: (input: CreateSourceInput) => Promise<SourceConfig>
   updateSource: (input: UpdateSourceInput) => Promise<SourceConfig>
   deleteSource: (id: string) => Promise<void>
+
+  listEpics: (boardId: string) => Promise<Epic[]>
+  listEpicCards: (epicId: string) => Promise<Card[]>
+  createEpic: (input: CreateEpicInput) => Promise<Epic>
+  updateEpic: (input: UpdateEpicInput) => Promise<Epic>
+  deleteEpic: (id: string) => Promise<void>
 
   listCards: (boardId: string, includeArchived?: boolean) => Promise<Card[]>
   listArchivedCards: (boardId: string) => Promise<Card[]>

@@ -6,6 +6,27 @@ const api: ScrumNovaApi = {
   getSettings: () => ipcRenderer.invoke('settings:get'),
   updateSettings: (input) => ipcRenderer.invoke('settings:update', input),
 
+  testAiConnection: (input) => ipcRenderer.invoke('ai:test-connection', input),
+  aiOrganizeRequirements: (input) => ipcRenderer.invoke('ai:organize', input),
+  aiBreakdownSubtasks: (cardId) => ipcRenderer.invoke('ai:breakdown-subtasks', cardId),
+  aiSummarizeAttachment: (attachmentId) =>
+    ipcRenderer.invoke('ai:summarize-attachment', attachmentId),
+  aiSummarizeChangelog: (cardId, rawText) =>
+    ipcRenderer.invoke('ai:summarize-changelog', cardId, rawText),
+  batchCreateCards: (input) => ipcRenderer.invoke('cards:batch-create', input),
+  openAiOrganizeFromQuickCapture: (payload) =>
+    ipcRenderer.invoke('window:quick-to-ai', payload),
+  pickSyncFolder: () => ipcRenderer.invoke('sync:pick-folder'),
+  testSyncConnection: (input) => ipcRenderer.invoke('sync:test-connection', input),
+  checkSyncStatus: () => ipcRenderer.invoke('sync:status'),
+  pushCloudSync: (force) => ipcRenderer.invoke('sync:push', force),
+  pullCloudSync: () => ipcRenderer.invoke('sync:pull'),
+  exportBackupZip: () => ipcRenderer.invoke('sync:export-zip'),
+  importBackupZip: () => ipcRenderer.invoke('sync:import-zip'),
+  listLocalSnapshots: () => ipcRenderer.invoke('sync:list-snapshots'),
+  restoreLocalSnapshot: (snapshotId) => ipcRenderer.invoke('sync:restore-snapshot', snapshotId),
+  openDataDirectory: () => ipcRenderer.invoke('shell:open-data-dir'),
+
   listBoards: () => ipcRenderer.invoke('boards:list'),
   createBoard: (input) => ipcRenderer.invoke('boards:create', input),
   updateBoard: (input) => ipcRenderer.invoke('boards:update', input),
@@ -15,6 +36,12 @@ const api: ScrumNovaApi = {
   createSource: (input) => ipcRenderer.invoke('sources:create', input),
   updateSource: (input) => ipcRenderer.invoke('sources:update', input),
   deleteSource: (id) => ipcRenderer.invoke('sources:delete', id),
+
+  listEpics: (boardId) => ipcRenderer.invoke('epics:list', boardId),
+  listEpicCards: (epicId) => ipcRenderer.invoke('epics:cards', epicId),
+  createEpic: (input) => ipcRenderer.invoke('epics:create', input),
+  updateEpic: (input) => ipcRenderer.invoke('epics:update', input),
+  deleteEpic: (id) => ipcRenderer.invoke('epics:delete', id),
 
   listCards: (boardId, includeArchived) => ipcRenderer.invoke('cards:list', boardId, includeArchived),
   listArchivedCards: (boardId) => ipcRenderer.invoke('cards:list-archived', boardId),

@@ -9,6 +9,7 @@ import {
   Footprints,
   History,
   Image as ImageIcon,
+  Layers,
   Paperclip
 } from 'lucide-react'
 import type { Card, SourceConfig } from '@shared/types'
@@ -60,7 +61,7 @@ export function CardItem({
       <div className="h-1.5 w-full" style={{ backgroundColor: sourceCfg.color }} />
 
       <div className="p-3">
-        {/* 标签行：来源 + 优先级 + 插单 + 耗时 */}
+        {/* 标签行：来源 + 优先级 + 插单 + 所属大需求 + 耗时 */}
         <div className="mb-1.5 flex flex-wrap items-center gap-1">
           <span
             className="rounded px-1.5 py-0.5 text-[11px] font-semibold"
@@ -78,6 +79,19 @@ export function CardItem({
             <span className="inline-flex items-center gap-0.5 rounded bg-orange-100 px-1.5 py-0.5 text-[11px] font-bold text-orange-700">
               <Flame className="h-3 w-3 fill-orange-500 text-orange-600" />
               插单
+            </span>
+          )}
+          {card.epicTitle && (
+            <span
+              title={`所属大需求：${card.epicTitle}`}
+              className="inline-flex max-w-[138px] items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold"
+              style={{
+                backgroundColor: hexToSoftBg(card.epicColor || '#7c3aed', 0.13),
+                color: card.epicColor || '#7c3aed'
+              }}
+            >
+              <Layers className="h-2.5 w-2.5 shrink-0" />
+              <span className="truncate">{card.epicTitle}</span>
             </span>
           )}
 

@@ -5,6 +5,7 @@ import type {
   CardSource,
   CardStatus,
   CreateCardInput,
+  Epic,
   SourceConfig
 } from '@shared/types'
 import { PRIORITIES, PRIORITY_META, QUICK_ESTIMATE_HOURS, STATUS_META } from '../constants'
@@ -13,6 +14,8 @@ interface NewCardModalProps {
   open: boolean
   boardId: string
   sources: SourceConfig[]
+  epics: Epic[]
+  defaultEpicId?: string | null
   defaultSource: CardSource
   onClose: () => void
   onCreate: (input: CreateCardInput, openAfterCreate: boolean) => Promise<void>
@@ -22,11 +25,14 @@ export function NewCardModal({
   open,
   boardId,
   sources,
+  epics,
+  defaultEpicId = null,
   defaultSource,
   onClose,
   onCreate
 }: NewCardModalProps) {
   const [title, setTitle] = useState('')
+  const [epicId, setEpicId] = useState<string>('')
   const [status, setStatus] = useState<CardStatus>('todo')
   const [source, setSource] = useState<CardSource>(defaultSource)
   const [priority, setPriority] = useState<CardPriority>('P2')
@@ -38,8 +44,9 @@ export function NewCardModal({
   useEffect(() => {
     if (open) {
       setSource(defaultSource || sources[0]?.id || 'planner')
+      setEpicId(defaultEpicId ?? '')
     }
-  }, [open, defaultSource, sources])
+  }, [open, defaultSource, defaultEpicId, sources])
 
   useEffect(() => {
     if (!open) return
@@ -58,6 +65,7 @@ export function NewCardModal({
     await onCreate(
       {
         boardId,
+        epicId: epicId || null,
         title: title.trim(),
         status,
         source: sources.some((s) => s.id === source) ? source : (sources[0]?.id ?? 'planner'),
@@ -105,9 +113,31 @@ export function NewCardModal({
           autoFocus
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          placeholder="输入需求或任务标题..."
+          placeholder="输入小需求或任务标题..."
           className="mb-3 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium outline-none focus:border-blue-500"
         />
+
+        {epics.length > 0 && (
+          <div className="mb-3">
+            <label className="mb-1 block text-[11px] font-semibold text-slate-500">
+              所属大需求 / 项目（可选）
+            </label>
+            <select
+              value={epicId}
+              onChange={(e) => setEpicId(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium outline-none focus:border-violet-500"
+            >
+              <option value="">无所属大需求（独立散单）</option>
+              {epics
+                .filter((ep) => ep.status === 'active' || ep.id === epicId)
+                .map((ep) => (
+                  <option key={ep.id} value={ep.id}>
+                    {ep.title} ({ep.doneCards}/{ep.totalCards})
+                  </option>
+                ))}
+            </select>
+          </div>
+        )}
 
         <div className="mb-3 grid grid-cols-3 gap-2.5">
           <div>

@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Flame, Image as ImageIcon, Send, X, Zap } from 'lucide-react'
-import type { Board, CardPriority, CardSource, CardStatus, SourceConfig } from '@shared/types'
+import { Flame, Image as ImageIcon, Send, Sparkles, X, Zap } from 'lucide-react'
+import type { Board, CardPriority, CardSource, CardStatus, Epic, SourceConfig } from '@shared/types'
 import { FALLBACK_SOURCES, PRIORITIES } from '../constants'
 
 export function QuickCaptureApp() {
   const [boards, setBoards] = useState<Board[]>([])
+  const [epics, setEpics] = useState<Epic[]>([])
   const [sources, setSources] = useState<SourceConfig[]>(FALLBACK_SOURCES)
   const [boardId, setBoardId] = useState('')
+  const [epicId, setEpicId] = useState('')
   const [status, setStatus] = useState<CardStatus>('inbox')
   const [source, setSource] = useState<CardSource>('planner')
   const [priority, setPriority] = useState<CardPriority>('P2')
@@ -66,6 +68,19 @@ export function QuickCaptureApp() {
     }
   }, [syncContext])
 
+  useEffect(() => {
+    if (!boardId) {
+      setEpics([])
+      setEpicId('')
+      return
+    }
+    void window.scrumNova.listEpics(boardId).then((list) => {
+      const activeList = list.filter((e) => e.status === 'active')
+      setEpics(activeList)
+      setEpicId((curr) => (curr && activeList.some((e) => e.id === curr) ? curr : ''))
+    })
+  }, [boardId])
+
   const handlePaste = async (e: React.ClipboardEvent) => {
     const items = Array.from(e.clipboardData.items)
     const imgItem = items.find((it) => it.type.startsWith('image/'))
@@ -97,6 +112,7 @@ export function QuickCaptureApp() {
         trimmed || `截图速记 ${new Date().toLocaleTimeString('zh-CN', { hour12: false })}`
       const created = await window.scrumNova.createCard({
         boardId,
+        epicId: epicId || null,
         title: cardTitle,
         status,
         source,
@@ -184,7 +200,7 @@ export function QuickCaptureApp() {
             <select
               value={boardId}
               onChange={(e) => setBoardId(e.target.value)}
-              className="max-w-28 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-medium text-slate-700"
+              className="max-w-26 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-medium text-slate-700"
             >
               {boards.map((b) => (
                 <option key={b.id} value={b.id}>
@@ -192,6 +208,21 @@ export function QuickCaptureApp() {
                 </option>
               ))}
             </select>
+
+            {epics.length > 0 && (
+              <select
+                value={epicId}
+                onChange={(e) => setEpicId(e.target.value)}
+                className="max-w-28 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-medium text-slate-700"
+              >
+                <option value="">独立散单</option>
+                {epics.map((ep) => (
+                  <option key={ep.id} value={ep.id}>
+                    {ep.title}
+                  </option>
+                ))}
+              </select>
+            )}
 
             <select
               value={status}
@@ -241,14 +272,38 @@ export function QuickCaptureApp() {
             </button>
           </div>
 
-          <button
-            type="submit"
-            disabled={submitting || (!title.trim() && pastedImages.length === 0)}
-            className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-blue-700 disabled:opacity-45"
-          >
-            <Send className="h-3.5 w-3.5" />
-            保存
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={async () => {
+                const combined = [title.trim(), nextStep.trim()].filter(Boolean).join('\n')
+                const imgs = [...pastedImages]
+                setTitle('')
+                setNextStep('')
+                setPastedImages([])
+                setIsUrgentInsert(false)
+                await window.scrumNova.openAiOrganizeFromQuickCapture({
+                  boardId,
+                  rawText: combined,
+                  imageDataUrls: imgs
+                })
+              }}
+              title="把当前输入或截图带入主窗口，由 AI 拆成结构化卡片与子步骤"
+              className="inline-flex items-center gap-1 rounded-lg border border-violet-200 bg-violet-50 px-2.5 py-1.5 text-xs font-bold text-violet-700 hover:bg-violet-100"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              AI 拆卡
+            </button>
+
+            <button
+              type="submit"
+              disabled={submitting || (!title.trim() && pastedImages.length === 0)}
+              className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-blue-700 disabled:opacity-45"
+            >
+              <Send className="h-3.5 w-3.5" />
+              保存
+            </button>
+          </div>
         </div>
       </form>
     </div>
