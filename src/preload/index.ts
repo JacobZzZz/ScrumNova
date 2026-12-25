@@ -75,6 +75,17 @@ const api: ScrumNovaApi = {
   openQuickCapture: () => ipcRenderer.invoke('window:open-quick-capture'),
   hideQuickCapture: () => ipcRenderer.invoke('window:hide-quick-capture'),
 
+  getPetState: () => ipcRenderer.invoke('pet:get-state'),
+  petHoverEnter: (source) => ipcRenderer.send('pet:hover-enter', source),
+  petHoverLeave: (source) => ipcRenderer.send('pet:hover-leave', source),
+  petDragStart: () => ipcRenderer.send('pet:drag-start'),
+  petDragMove: (dx, dy) => ipcRenderer.send('pet:drag-move', dx, dy),
+  petDragEnd: () => ipcRenderer.send('pet:drag-end'),
+  petBubbleResize: (height) => ipcRenderer.send('pet:bubble-resize', height),
+  petOpenMain: (card) => ipcRenderer.invoke('pet:open-main', card),
+  petShowContextMenu: () => ipcRenderer.send('pet:context-menu'),
+  petResetPosition: () => ipcRenderer.invoke('pet:reset-position'),
+
   onDataChanged: (callback) => {
     const listener = () => callback()
     ipcRenderer.on('app:data-changed', listener)

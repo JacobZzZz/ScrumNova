@@ -77,6 +77,21 @@ import {
 } from './sync'
 import { setupApplicationMenu } from './menu'
 import { destroyTray, initTray, refreshTray } from './tray'
+import {
+  buildPetStateSnapshot,
+  destroyPetWindows,
+  handlePetBubbleResize,
+  handlePetDragEnd,
+  handlePetDragMove,
+  handlePetDragStart,
+  handlePetHoverEnter,
+  handlePetHoverLeave,
+  handlePetOpenMain,
+  initPetManager,
+  resetPetPosition,
+  showPetContextMenu,
+  syncPetWindows
+} from './pet'
 import type {
   AiOrganizeInput,
   BatchCreateCardsInput,
@@ -121,6 +136,7 @@ function broadcastDataChanged(): void {
     }
   }
   refreshTray()
+  syncPetWindows()
 }
 
 function createMainWindow(): BrowserWindow {
@@ -586,6 +602,35 @@ function registerIpcHandlers(): void {
       quickWindow.hide()
     }
   })
+
+  ipcMain.handle('pet:get-state', () => buildPetStateSnapshot())
+  ipcMain.on('pet:hover-enter', (_event, source: 'pet' | 'bubble') => {
+    handlePetHoverEnter(source)
+  })
+  ipcMain.on('pet:hover-leave', (_event, source: 'pet' | 'bubble') => {
+    handlePetHoverLeave(source)
+  })
+  ipcMain.on('pet:drag-start', () => {
+    handlePetDragStart()
+  })
+  ipcMain.on('pet:drag-move', (_event, dx: number, dy: number) => {
+    handlePetDragMove(dx, dy)
+  })
+  ipcMain.on('pet:drag-end', () => {
+    handlePetDragEnd()
+  })
+  ipcMain.on('pet:bubble-resize', (_event, height: number) => {
+    handlePetBubbleResize(height)
+  })
+  ipcMain.handle('pet:open-main', (_event, card?: { boardId: string; cardId: string }) => {
+    handlePetOpenMain(card)
+  })
+  ipcMain.on('pet:context-menu', () => {
+    showPetContextMenu()
+  })
+  ipcMain.handle('pet:reset-position', () => {
+    resetPetPosition()
+  })
 }
 
 app.setName('ScrumNova')
@@ -623,6 +668,13 @@ if (!gotSingleLock) {
       onShowMainWindow: () => showMainWindow(),
       onOpenQuickCapture: () => openQuickCaptureWindow(),
       onNavigateMainWindow: (payload) => navigateMainWindow(payload),
+      onNotifyDataChanged: () => broadcastDataChanged(),
+      onSyncPet: () => syncPetWindows()
+    })
+
+    initPetManager({
+      onShowMainWindow: () => showMainWindow(),
+      onNavigateMainWindow: (payload) => navigateMainWindow(payload),
       onNotifyDataChanged: () => broadcastDataChanged()
     })
 
@@ -657,6 +709,7 @@ app.on('before-quit', (event) => {
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll()
+  destroyPetWindows()
   destroyTray()
   closeDatabase()
 })

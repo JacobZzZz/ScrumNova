@@ -6,6 +6,36 @@ export type AttachmentType = 'image' | 'link'
 
 export type AiProviderType = 'deepseek' | 'gemini'
 export type SyncModeType = 'off' | 'folder' | 'webdav'
+export type PetCharacterId = 'bot' | 'shiba' | 'capy' | 'ginger' | 'panda' | 'penguin' | 'duck'
+export type PetDisplayMode = 'pet' | 'orb'
+export type PetTaskScope = 'current' | 'all'
+
+export interface PetDoingItem {
+  id: string
+  boardId: string
+  boardName: string
+  boardColor: string
+  title: string
+  priority: CardPriority
+  isUrgentInsert: boolean
+  estimateHours: number | null
+  dueDate: string | null
+  nextStep: string
+  subtaskTotal: number
+  subtaskDone: number
+}
+
+export interface PetStateSnapshot {
+  enabled: boolean
+  displayMode: PetDisplayMode
+  character: PetCharacterId
+  scope: PetTaskScope
+  size: number
+  activeBoardName: string
+  activeBoardColor: string
+  doingItems: PetDoingItem[]
+  todoCount: number
+}
 
 export interface Board {
   id: string
@@ -143,6 +173,14 @@ export interface AppSettings {
   lastSyncId: string
   lastSyncAt: string
   lastSyncDevice: string
+
+  petEnabled: boolean
+  petDisplayMode: PetDisplayMode
+  petCharacter: PetCharacterId
+  petTaskScope: PetTaskScope
+  petSize: number
+  petPosX: number | null
+  petPosY: number | null
 }
 
 export interface UpdateAppSettingsInput {
@@ -164,6 +202,14 @@ export interface UpdateAppSettingsInput {
   webdavUrl?: string
   webdavUsername?: string
   webdavPassword?: string
+
+  petEnabled?: boolean
+  petDisplayMode?: PetDisplayMode
+  petCharacter?: PetCharacterId
+  petTaskScope?: PetTaskScope
+  petSize?: number
+  petPosX?: number | null
+  petPosY?: number | null
 }
 
 export interface ConnectionTestResult {
@@ -184,6 +230,14 @@ export interface TestSyncConnectionInput {
   webdavUrl?: string
   webdavUsername?: string
   webdavPassword?: string
+
+  petEnabled?: boolean
+  petDisplayMode?: PetDisplayMode
+  petCharacter?: PetCharacterId
+  petTaskScope?: PetTaskScope
+  petSize?: number
+  petPosX?: number | null
+  petPosY?: number | null
 }
 
 export interface RemoteSyncManifest {
@@ -294,6 +348,7 @@ export interface NavigateCommandPayload {
   cardId?: string
   initialText?: string
   initialImages?: string[]
+  settingsTab?: 'ai' | 'sync' | 'pet' | 'general'
 }
 
 export interface CreateBoardInput {
@@ -467,6 +522,18 @@ export interface ScrumNovaApi {
 
   openQuickCapture: () => Promise<void>
   hideQuickCapture: () => Promise<void>
+
+  getPetState: () => Promise<PetStateSnapshot>
+  petHoverEnter: (source: 'pet' | 'bubble') => void
+  petHoverLeave: (source: 'pet' | 'bubble') => void
+  petDragStart: () => void
+  petDragMove: (dx: number, dy: number) => void
+  petDragEnd: () => void
+  petBubbleResize: (height: number) => void
+  petOpenMain: (card?: { boardId: string; cardId: string }) => Promise<void>
+  petShowContextMenu: () => void
+  petResetPosition: () => Promise<void>
+
   onDataChanged: (callback: () => void) => () => void
   onNavigateCommand: (callback: (payload: NavigateCommandPayload) => void) => () => void
 }

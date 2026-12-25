@@ -9,3 +9,67 @@
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", sans-serif;
   }
 }
+
+@keyframes petFloatSlow {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2.5px); }
+}
+
+@keyframes petBobGentle {
+  0%, 100% { transform: translateY(0) scaleY(1); }
+  50% { transform: translateY(1.5px) scaleY(0.96); }
+}
+
+@keyframes petShakeAlert {
+  0%, 100% { transform: translateX(0) rotate(0deg); }
+  20% { transform: translateX(-1.5px) rotate(-3deg); }
+  40% { transform: translateX(1.5px) rotate(3deg); }
+  60% { transform: translateX(-1px) rotate(-2deg); }
+  80% { transform: translateX(1px) rotate(2deg); }
+}
+
+@keyframes petPulseRing {
+  0% { transform: scale(0.9); opacity: 0.7; }
+  70% { transform: scale(1.22); opacity: 0; }
+  100% { transform: scale(1.22); opacity: 0; }
+}
+
+@keyframes petZzzFloat {
+  0%, 100% { transform: translate(0, 0); opacity: 0.55; }
+  50% { transform: translate(2px, -3px); opacity: 1; }
+}
+
+@keyframes petOrangeHop {
+  0%, 100% { transform: translateY(-4px); }
+  50% { transform: translateY(-7px); }
+}
+
+.pet-anim-float {
+  animation: petFloatSlow 2.6s ease-in-out infinite;
+}
+
+.pet-anim-sleep {
+  animation: petBobGentle 3.2s ease-in-out infinite;
+}
+
+.pet-anim-urgent {
+  animation: petShakeAlert 1.4s ease-in-out infinite;
+  transform-origin: center bottom;
+}
+
+.pet-anim-overload {
+  animation: petFloatSlow 0.9s ease-in-out infinite;
+}
+
+.pet-anim-ring {
+  animation: petPulseRing 1.8s ease-out infinite;
+  transform-origin: center;
+}
+
+.pet-anim-zzz {
+  animation: petZzzFloat 2s ease-in-out infinite;
+}
+
+.pet-anim-orange-hop {
+  animation: petOrangeHop 0.75s ease-in-out infinite;
+}

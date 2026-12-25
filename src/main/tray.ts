@@ -9,6 +9,7 @@ interface TrayCallbacks {
   onOpenQuickCapture: () => void
   onNavigateMainWindow: (payload: NavigateCommandPayload) => void
   onNotifyDataChanged: () => void
+  onSyncPet?: () => void
 }
 
 let callbacks: TrayCallbacks | null = null
@@ -216,6 +217,73 @@ export function refreshTray(): void {
   template.push({
     label: `🔍 全局历史搜索 (${process.platform === 'darwin' ? '⌘K' : 'Ctrl+K'})`,
     click: () => callbacks?.onNavigateMainWindow({ type: 'open-search' })
+  })
+
+  template.push({
+    label: '🐾 桌面宠物',
+    submenu: [
+      {
+        label: '显示桌面宠物',
+        type: 'checkbox',
+        checked: settings.petEnabled,
+        click: (menuItem) => {
+          updateSettings({ petEnabled: menuItem.checked })
+          callbacks?.onSyncPet?.()
+          callbacks?.onNotifyDataChanged()
+        }
+      },
+      { type: 'separator' },
+      {
+        label: '桌宠模式',
+        type: 'radio',
+        checked: settings.petDisplayMode === 'pet',
+        click: () => {
+          updateSettings({ petDisplayMode: 'pet' })
+          callbacks?.onSyncPet?.()
+          callbacks?.onNotifyDataChanged()
+        }
+      },
+      {
+        label: '极简球模式（贴边无打扰）',
+        type: 'radio',
+        checked: settings.petDisplayMode === 'orb',
+        click: () => {
+          updateSettings({ petDisplayMode: 'orb' })
+          callbacks?.onSyncPet?.()
+          callbacks?.onNotifyDataChanged()
+        }
+      },
+      { type: 'separator' },
+      {
+        label: '仅展示当前空间',
+        type: 'radio',
+        checked: settings.petTaskScope === 'current',
+        click: () => {
+          updateSettings({ petTaskScope: 'current' })
+          callbacks?.onSyncPet?.()
+          callbacks?.onNotifyDataChanged()
+        }
+      },
+      {
+        label: '展示所有空间进行中任务',
+        type: 'radio',
+        checked: settings.petTaskScope === 'all',
+        click: () => {
+          updateSettings({ petTaskScope: 'all' })
+          callbacks?.onSyncPet?.()
+          callbacks?.onNotifyDataChanged()
+        }
+      },
+      { type: 'separator' },
+      {
+        label: '桌宠设置…',
+        click: () =>
+          callbacks?.onNavigateMainWindow({
+            type: 'open-settings',
+            settingsTab: 'pet'
+          })
+      }
+    ]
   })
 
   template.push({

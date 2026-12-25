@@ -12,7 +12,9 @@ import {
   History,
   Keyboard,
   Loader2,
+  RotateCcw,
   ShieldCheck,
+  Smile,
   Sparkles,
   Trash2,
   Upload,
@@ -28,8 +30,9 @@ import type {
   SyncModeType,
   UpdateAppSettingsInput
 } from '@shared/types'
+import { PET_CHARACTERS, PetAvatar } from './PetAvatar'
 
-export type SettingsTabKey = 'ai' | 'sync' | 'general'
+export type SettingsTabKey = 'ai' | 'sync' | 'pet' | 'general'
 
 interface SettingsModalProps {
   open: boolean
@@ -216,6 +219,13 @@ export function SettingsModal({
     } finally {
       setSaving(false)
     }
+  }
+
+  const updatePetSetting = async (patch: UpdateAppSettingsInput, notice?: string) => {
+    const updated = await window.scrumNova.updateSettings(patch)
+    setSettings(updated)
+    onSettingsUpdated(updated)
+    if (notice) flashBanner(notice)
   }
 
   const clearStoredSecret = async (field: keyof UpdateAppSettingsInput, notice: string) => {
@@ -423,8 +433,8 @@ export function SettingsModal({
           </button>
         </div>
 
-        {/* 3 分组切换栏 */}
-        <div className="grid shrink-0 grid-cols-3 gap-1.5 border-b border-slate-200 bg-slate-50/90 px-5 py-2">
+        {/* 4 分组切换栏 */}
+        <div className="grid shrink-0 grid-cols-4 gap-1.5 border-b border-slate-200 bg-slate-50/90 px-5 py-2">
           <button
             type="button"
             onClick={() => setActiveTab('ai')}
@@ -451,6 +461,20 @@ export function SettingsModal({
             <Cloud className="h-3.5 w-3.5 text-blue-600" />
             <span>跨机云存档</span>
             {syncReady && <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('pet')}
+            className={`flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-bold transition ${
+              activeTab === 'pet'
+                ? 'bg-white text-amber-700 shadow-xs ring-1 ring-slate-200'
+                : 'text-slate-600 hover:bg-white/60 hover:text-slate-900'
+            }`}
+          >
+            <Smile className="h-3.5 w-3.5 text-amber-500" />
+            <span>桌面宠物</span>
+            {settings.petEnabled && <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />}
           </button>
 
           <button
@@ -1133,7 +1157,230 @@ export function SettingsModal({
             </>
           )}
 
-          {/* ==================== Tab 3: 快捷与数据 ==================== */}
+          {/* ==================== Tab 3: 桌面宠物 ==================== */}
+          {activeTab === 'pet' && (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                <div>
+                  <div className="text-xs font-bold text-slate-800">启用桌面宠物悬浮窗</div>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    悬停查看进行中任务与下一步，不抢输入焦点；点击可打开主窗口定位卡片
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void window.scrumNova.petResetPosition().then(() => {
+                        flashBanner('已重置到屏幕右下角 ✓')
+                      })
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-slate-100"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    重置位置
+                  </button>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={settings.petEnabled}
+                    onClick={() =>
+                      void updatePetSetting(
+                        { petEnabled: !settings.petEnabled },
+                        !settings.petEnabled ? '桌面宠物已开启 ✓' : '桌面宠物已隐藏'
+                      )
+                    }
+                    className={`relative h-6 w-11 rounded-full transition ${
+                      settings.petEnabled ? 'bg-blue-600' : 'bg-slate-300'
+                    }`}
+                  >
+                    <span
+                      className={`block h-4.5 w-4.5 rounded-full bg-white shadow-xs transition-transform ${
+                        settings.petEnabled ? 'translate-x-5.5' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                <div className="mb-2 text-xs font-bold text-slate-800">外观模式</div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => void updatePetSetting({ petDisplayMode: 'pet' })}
+                    className={`flex items-center gap-3 rounded-xl border bg-white p-3 text-left transition ${
+                      settings.petDisplayMode === 'pet'
+                        ? 'border-blue-500 ring-2 ring-blue-500/20'
+                        : 'border-slate-200 hover:border-slate-300'
+                    }`}
+                  >
+                    <PetAvatar
+                      mode="pet"
+                      character={settings.petCharacter}
+                      state="doing"
+                      className="h-12 w-12 shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-900">桌宠模式</div>
+                      <div className="mt-0.5 text-[11px] text-slate-500">
+                        根据状态切换表情与微动作
+                      </div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void updatePetSetting({ petDisplayMode: 'orb' })}
+                    className={`flex items-center gap-3 rounded-xl border bg-white p-3 text-left transition ${
+                      settings.petDisplayMode === 'orb'
+                        ? 'border-blue-500 ring-2 ring-blue-500/20'
+                        : 'border-slate-200 hover:border-slate-300'
+                    }`}
+                  >
+                    <PetAvatar
+                      mode="orb"
+                      character={settings.petCharacter}
+                      state="doing"
+                      doingCount={1}
+                      className="h-12 w-12 shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-900">极简球模式</div>
+                      <div className="mt-0.5 text-[11px] text-slate-500">
+                        小巧贴边无打扰，保留数量徽标
+                      </div>
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-800">宠物大小</span>
+                  <span className="rounded-md bg-white px-2 py-0.5 font-mono text-[11px] font-bold text-blue-700 ring-1 ring-slate-200">
+                    {settings.petSize}px
+                  </span>
+                </div>
+                <div className="mb-2.5 grid grid-cols-4 gap-2">
+                  {[
+                    { size: 64, label: '小 64' },
+                    { size: 96, label: '中 96' },
+                    { size: 120, label: '大 120' },
+                    { size: 144, label: '特大 144' }
+                  ].map((preset) => {
+                    const active = settings.petSize === preset.size
+                    return (
+                      <button
+                        key={preset.size}
+                        type="button"
+                        onClick={() => void updatePetSetting({ petSize: preset.size })}
+                        className={`rounded-lg border py-1.5 text-xs font-semibold transition ${
+                          active
+                            ? 'border-blue-500 bg-blue-50 text-blue-700 ring-1 ring-blue-500/20'
+                            : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    )
+                  })}
+                </div>
+                <div className="flex items-center gap-2.5">
+                  <span className="text-[11px] text-slate-400">56px</span>
+                  <input
+                    type="range"
+                    min={56}
+                    max={160}
+                    step={4}
+                    value={settings.petSize}
+                    onChange={(e) =>
+                      void updatePetSetting({ petSize: Number(e.target.value) })
+                    }
+                    className="flex-1 accent-blue-600"
+                  />
+                  <span className="text-[11px] text-slate-400">160px</span>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-800">桌宠形象（7 款内置）</span>
+                  <span className="text-[11px] text-slate-400">点击即刻切换</span>
+                </div>
+                <div className="grid grid-cols-4 gap-2">
+                  {PET_CHARACTERS.map((ch) => {
+                    const active = settings.petCharacter === ch.id
+                    return (
+                      <button
+                        key={ch.id}
+                        type="button"
+                        onClick={() =>
+                          void updatePetSetting({ petCharacter: ch.id, petDisplayMode: 'pet' })
+                        }
+                        className={`flex flex-col items-center rounded-xl border bg-white px-2 py-2.5 text-center transition ${
+                          active
+                            ? 'border-blue-500 ring-2 ring-blue-500/20'
+                            : 'border-slate-200 hover:border-slate-300'
+                        }`}
+                      >
+                        <PetAvatar
+                          mode="pet"
+                          character={ch.id}
+                          state="doing"
+                          className="h-12 w-12"
+                        />
+                        <div className="mt-1 text-xs font-bold text-slate-900">{ch.name}</div>
+                        <div className="text-[10px] text-slate-500">{ch.tag}</div>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                <div className="mb-2 text-xs font-bold text-slate-800">悬停气泡展示范围</div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => void updatePetSetting({ petTaskScope: 'current' })}
+                    className={`rounded-xl border bg-white p-2.5 text-left transition ${
+                      settings.petTaskScope === 'current'
+                        ? 'border-blue-500 ring-2 ring-blue-500/20'
+                        : 'border-slate-200 hover:border-slate-300'
+                    }`}
+                  >
+                    <div className="text-xs font-bold text-slate-900">仅当前选中空间（默认）</div>
+                    <div className="mt-0.5 text-[11px] text-slate-500">
+                      聚焦你当前打开的看板中的进行中任务
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void updatePetSetting({ petTaskScope: 'all' })}
+                    className={`rounded-xl border bg-white p-2.5 text-left transition ${
+                      settings.petTaskScope === 'all'
+                        ? 'border-blue-500 ring-2 ring-blue-500/20'
+                        : 'border-slate-200 hover:border-slate-300'
+                    }`}
+                  >
+                    <div className="text-xs font-bold text-slate-900">所有空间进行中任务</div>
+                    <div className="mt-0.5 text-[11px] text-slate-500">
+                      聚合全部看板正在推进的卡片并标出空间
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-dashed border-slate-300 bg-white/70 px-3.5 py-2.5 text-[11px] leading-relaxed text-slate-600">
+                <span className="font-bold text-slate-800">操作说明：</span>
+                悬停弹出任务气泡（纯看进度与下一步） · 左键点击打开主窗口 · 按住拖拽自由移动（靠近屏幕左右边缘自动吸附） · 右键可快速切换模式、形象、范围或临时隐藏。
+              </div>
+            </>
+          )}
+
+          {/* ==================== Tab 4: 快捷与数据 ==================== */}
           {activeTab === 'general' && (
             <>
               <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">

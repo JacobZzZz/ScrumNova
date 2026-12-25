@@ -4,9 +4,51 @@ import { join } from 'path'
 import type {
   AiProviderType,
   AppSettings,
+  PetCharacterId,
+  PetDisplayMode,
+  PetTaskScope,
   SyncModeType,
   UpdateAppSettingsInput
 } from '@shared/types'
+
+const VALID_PET_CHARACTERS: PetCharacterId[] = [
+  'bot',
+  'shiba',
+  'capy',
+  'ginger',
+  'panda',
+  'penguin',
+  'duck'
+]
+const VALID_PET_DISPLAY_MODES: PetDisplayMode[] = ['pet', 'orb']
+const VALID_PET_TASK_SCOPES: PetTaskScope[] = ['current', 'all']
+
+function normalizePetCharacter(value: unknown): PetCharacterId {
+  return VALID_PET_CHARACTERS.includes(value as PetCharacterId)
+    ? (value as PetCharacterId)
+    : 'bot'
+}
+
+function normalizePetDisplayMode(value: unknown): PetDisplayMode {
+  return VALID_PET_DISPLAY_MODES.includes(value as PetDisplayMode)
+    ? (value as PetDisplayMode)
+    : 'pet'
+}
+
+function normalizePetTaskScope(value: unknown): PetTaskScope {
+  return VALID_PET_TASK_SCOPES.includes(value as PetTaskScope)
+    ? (value as PetTaskScope)
+    : 'current'
+}
+
+function normalizePetCoord(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : null
+}
+
+function normalizePetSize(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 96
+  return Math.min(160, Math.max(56, Math.round(value)))
+}
 
 const DEFAULT_AI_ROLE_PROMPT =
   '游戏客户端开发（Unity/C#），日常涉及策划配置表核对、UI 预制体拼装与绑定、网络协议联调、数据埋点与跨天边界自测。'
@@ -30,6 +72,14 @@ interface StoredLocalConfig {
   lastSyncId: string
   lastSyncAt: string
   lastSyncDevice: string
+
+  petEnabled: boolean
+  petDisplayMode: PetDisplayMode
+  petCharacter: PetCharacterId
+  petTaskScope: PetTaskScope
+  petSize: number
+  petPosX: number | null
+  petPosY: number | null
 }
 
 export interface ResolvedLocalConfig {
@@ -51,6 +101,14 @@ export interface ResolvedLocalConfig {
   lastSyncId: string
   lastSyncAt: string
   lastSyncDevice: string
+
+  petEnabled: boolean
+  petDisplayMode: PetDisplayMode
+  petCharacter: PetCharacterId
+  petTaskScope: PetTaskScope
+  petSize: number
+  petPosX: number | null
+  petPosY: number | null
 }
 
 export type PublicLocalConfig = Omit<AppSettings, 'quickCaptureShortcut' | 'activeBoardId'>
@@ -82,7 +140,15 @@ function createDefaultStoredConfig(): StoredLocalConfig {
     webdavPasswordCipher: '',
     lastSyncId: '',
     lastSyncAt: '',
-    lastSyncDevice: ''
+    lastSyncDevice: '',
+
+    petEnabled: true,
+    petDisplayMode: 'pet',
+    petCharacter: 'bot',
+    petTaskScope: 'current',
+    petSize: 96,
+    petPosX: null,
+    petPosY: null
   }
 }
 
@@ -148,7 +214,14 @@ function loadStoredConfig(): StoredLocalConfig {
       webdavPasswordCipher: raw.webdavPasswordCipher ?? defaults.webdavPasswordCipher,
       lastSyncId: raw.lastSyncId ?? defaults.lastSyncId,
       lastSyncAt: raw.lastSyncAt ?? defaults.lastSyncAt,
-      lastSyncDevice: raw.lastSyncDevice ?? defaults.lastSyncDevice
+      lastSyncDevice: raw.lastSyncDevice ?? defaults.lastSyncDevice,
+      petEnabled: raw.petEnabled ?? defaults.petEnabled,
+      petDisplayMode: normalizePetDisplayMode(raw.petDisplayMode),
+      petCharacter: normalizePetCharacter(raw.petCharacter),
+      petTaskScope: normalizePetTaskScope(raw.petTaskScope),
+      petSize: normalizePetSize(raw.petSize),
+      petPosX: normalizePetCoord(raw.petPosX),
+      petPosY: normalizePetCoord(raw.petPosY)
     }
   } catch {
     cachedConfig = defaults
@@ -183,7 +256,15 @@ export function getResolvedLocalConfig(): ResolvedLocalConfig {
     webdavPassword: decryptSecret(stored.webdavPasswordCipher),
     lastSyncId: stored.lastSyncId || '',
     lastSyncAt: stored.lastSyncAt,
-    lastSyncDevice: stored.lastSyncDevice
+    lastSyncDevice: stored.lastSyncDevice,
+
+    petEnabled: Boolean(stored.petEnabled),
+    petDisplayMode: normalizePetDisplayMode(stored.petDisplayMode),
+    petCharacter: normalizePetCharacter(stored.petCharacter),
+    petTaskScope: normalizePetTaskScope(stored.petTaskScope),
+    petSize: normalizePetSize(stored.petSize),
+    petPosX: normalizePetCoord(stored.petPosX),
+    petPosY: normalizePetCoord(stored.petPosY)
   }
 }
 
@@ -210,7 +291,15 @@ export function getPublicLocalConfig(): PublicLocalConfig {
     webdavPasswordMask: resolved.webdavPassword ? '••••••••' : '',
     lastSyncId: resolved.lastSyncId,
     lastSyncAt: resolved.lastSyncAt,
-    lastSyncDevice: resolved.lastSyncDevice
+    lastSyncDevice: resolved.lastSyncDevice,
+
+    petEnabled: resolved.petEnabled,
+    petDisplayMode: resolved.petDisplayMode,
+    petCharacter: resolved.petCharacter,
+    petTaskScope: resolved.petTaskScope,
+    petSize: resolved.petSize,
+    petPosX: resolved.petPosX,
+    petPosY: resolved.petPosY
   }
 }
 
@@ -243,6 +332,26 @@ export function updateLocalConfig(input: UpdateAppSettingsInput): void {
   if (input.webdavUsername !== undefined) next.webdavUsername = input.webdavUsername.trim()
   if (input.webdavPassword !== undefined) {
     next.webdavPasswordCipher = encryptSecret(input.webdavPassword)
+  }
+
+  if (input.petEnabled !== undefined) next.petEnabled = Boolean(input.petEnabled)
+  if (input.petDisplayMode !== undefined) {
+    next.petDisplayMode = normalizePetDisplayMode(input.petDisplayMode)
+  }
+  if (input.petCharacter !== undefined) {
+    next.petCharacter = normalizePetCharacter(input.petCharacter)
+  }
+  if (input.petTaskScope !== undefined) {
+    next.petTaskScope = normalizePetTaskScope(input.petTaskScope)
+  }
+  if (input.petSize !== undefined) {
+    next.petSize = normalizePetSize(input.petSize)
+  }
+  if (input.petPosX !== undefined) {
+    next.petPosX = input.petPosX === null ? null : normalizePetCoord(input.petPosX)
+  }
+  if (input.petPosY !== undefined) {
+    next.petPosY = input.petPosY === null ? null : normalizePetCoord(input.petPosY)
   }
 
   persistStoredConfig(next)

@@ -242,7 +242,7 @@ export default function App() {
       } else if (payload.type === 'open-archive') {
         setArchiveOpen(true)
       } else if (payload.type === 'open-settings') {
-        openSettingsModal('ai')
+        openSettingsModal(payload.settingsTab ?? 'ai')
       } else if (payload.type === 'open-card' && payload.cardId) {
         const targetBoardId = payload.boardId
         if (targetBoardId && targetBoardId !== activeBoardIdRef.current) {
